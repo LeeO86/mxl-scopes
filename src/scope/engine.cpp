@@ -97,6 +97,7 @@ bool ScopePainter::trace(Histogram& hist, std::string const& caption, std::strin
     }
     glowing_ = true;
     fitDisplay(hist, display_, afterglowMs > 0);
+    markEightBit(render_, hist, display_);
     if (pool_ == nullptr || pool_->threads() == 1)
     {
         prepareDisplay(render_, hist, display_, 0, render_.columns, decay, level_);

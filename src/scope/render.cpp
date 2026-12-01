@@ -561,8 +561,11 @@ void setIntensity(RenderPlan& plan, DisplaySettings const& settings, PlaneCounts
     for (int p = 0; p < kMaxPlanes; ++p)
     {
         auto const i = static_cast<std::size_t>(p);
-        double const cRef = columns > 0 && counts.samples[i] > 0 ? static_cast<double>(counts.samples[i]) / columns : 1.0;
-        plan.planeIntensity[i] = intensityTable(settings, cRef, counts.maxCount[i]);
+        // In display units (RenderPlan::unitScale): c_ref and the largest count scale with them,
+        // so the brightness of a count is the same.
+        double const cRef = (columns > 0 && counts.samples[i] > 0 ? static_cast<double>(counts.samples[i]) / columns : 1.0) * plan.unitScale;
+        plan.planeIntensity[i] = intensityTable(settings, cRef,
+            static_cast<std::uint32_t>(std::min<std::uint64_t>(0xffffffffull, static_cast<std::uint64_t>(counts.maxCount[i]) * static_cast<std::uint64_t>(plan.unitScale))));
         plan.planeMax[i] = static_cast<std::uint32_t>(plan.planeIntensity[i].size() - 1);
     }
     plan.intensity = plan.planeIntensity[0];
@@ -610,6 +613,25 @@ RenderPlan makeRenderPlan(Layout const& layout, DisplaySettings const& settings,
     // that (3 empty rows at 1080 lines, 1 at 540, none below 256 bins). Not in the vectorscope:
     // its cells are chroma pairs, a gap there is a gap.
     plan.bridgeGap = scopeKindOf(settings.mode) == ScopeKind::Vector ? 0 : std::clamp((4 * plan.bins + 1023) / 1024 - 1, 0, 3);
+    plan.unitScale = scopeKindOf(settings.mode) == ScopeKind::Vector ? 1 : 4;
+    // The 8-bit steps (§4.4): per bin its codes (code × bins >> 10 = bin) and their steps.
+    plan.stepFirst.assign(static_cast<std::size_t>(plan.bins), -1);
+    plan.stepLast.assign(static_cast<std::size_t>(plan.bins), -1);
+    plan.stepBin.assign(static_cast<std::size_t>(plan.bins), 0);
+    for (int code = 0; code < 1024; ++code)
+    {
+        auto const b = static_cast<std::size_t>((code * plan.bins) >> 10);
+        auto const step = static_cast<std::int32_t>(((code & ~3) * plan.bins) >> 10);
+        if (plan.stepFirst[b] < 0)
+        {
+            plan.stepFirst[b] = step;
+        }
+        else
+        {
+            plan.stepLast[b] = step;
+        }
+        plan.stepBin[b] = static_cast<std::uint8_t>(plan.stepBin[b] | ((code & 3) == 0 ? 1 : 0));
+    }
     auto const look = modeLook(settings);
     plan.overlay = look.overlay;
     for (std::size_t c = 0; c < 3; ++c)
@@ -647,6 +669,14 @@ RenderPlan makeRenderPlan(Layout const& layout, DisplaySettings const& settings,
     }
     plan.vector = settings.mode == "vectorscope";
     plan.zoom = plan.vector ? std::max(1, settings.vectorZoom) : 1;
+    if (plan.vector)
+    {
+        // §5.3 (1.4): at a zoom one chroma code spans zoom × N / 1200 cells; the cells between
+        // neighbouring codes are closed along both axes (a dot lattice otherwise).
+        int const gap = std::clamp((plan.zoom * plan.columns + kVectorCodes - 1) / kVectorCodes - 1, 0, 3);
+        plan.bridgeGap = gap;
+        plan.bridgeGapH = gap;
+    }
     plan.picture = settings.traceColor == "picture" && (plan.vector || settings.mode == "luma");
     if (plan.picture)
     {
@@ -845,6 +875,16 @@ void fitDisplay(Histogram const& hist, DisplayCells& display, bool afterglow)
         display.cells32.clear();
         display.cells16.resize(cells);
     }
+    if (hist.wide)
+    {
+        display.source16.clear();
+        display.source32.resize(cells);
+    }
+    else
+    {
+        display.source32.clear();
+        display.source16.resize(cells);
+    }
     if (!afterglow)
     {
         display.glow.clear();
@@ -852,6 +892,52 @@ void fitDisplay(Histogram const& hist, DisplayCells& display, bool afterglow)
     else if (display.glow.size() != cells)
     {
         display.glow.assign(cells, 0);
+    }
+}
+
+void markEightBit(RenderPlan const& plan, Histogram const& hist, DisplayCells& display)
+{
+    display.eightBit.fill(false);
+    auto const columns = static_cast<std::size_t>(plan.columns);
+    auto const planeCells = columns * static_cast<std::size_t>(plan.bins);
+    if (plan.vector || hist.cells() != planeCells * static_cast<std::size_t>(plan.planes) || hist.columns != plan.columns || hist.bins != plan.bins)
+    {
+        return;
+    }
+    auto const mark = [&]<class C>(C const* raw) {
+        for (int p = 0; p < plan.planes; ++p)
+        {
+            std::uint64_t onStep = 0;
+            std::uint64_t offStep = 0;
+            int steps = 0;
+            for (int b = 0; b < plan.bins; ++b)
+            {
+                C const* row = raw + static_cast<std::size_t>(p) * planeCells + static_cast<std::size_t>(b) * columns;
+                std::uint64_t sum = 0;
+                for (std::size_t c = 0; c < columns; c += 4)
+                {
+                    sum += row[c];
+                }
+                if (plan.stepBin[static_cast<std::size_t>(b)] != 0)
+                {
+                    onStep += sum;
+                    steps += sum > 0 ? 1 : 0;
+                }
+                else
+                {
+                    offStep += sum;
+                }
+            }
+            display.eightBit[static_cast<std::size_t>(p)] = steps >= 16 && offStep * 50 <= onStep + offStep;
+        }
+    };
+    if (hist.wide)
+    {
+        mark.template operator()<std::uint32_t>(hist.counts32.data());
+    }
+    else
+    {
+        mark.template operator()<std::uint16_t>(hist.counts.data());
     }
 }
 

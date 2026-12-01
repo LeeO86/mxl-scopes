@@ -72,9 +72,10 @@ struct Painted
         painter.trace(hist, "", "", trace, 1, nullptr, elapsedMs);
         return painter.display();
     }
-    [[nodiscard]] std::uint16_t cell(DisplayCells const& display, int bin, int column) const
+    [[nodiscard]] std::uint32_t cell(DisplayCells const& display, int bin, int column) const
     {
-        return display.cells16[static_cast<std::size_t>(bin) * static_cast<std::size_t>(painter.renderPlan().columns) + static_cast<std::size_t>(column)];
+        auto const i = static_cast<std::size_t>(bin) * static_cast<std::size_t>(painter.renderPlan().columns) + static_cast<std::size_t>(column);
+        return display.cells16.empty() ? display.cells32[i] : display.cells16[i];
     }
 };
 } // namespace
@@ -107,7 +108,7 @@ TEST_CASE("display: 8-bit content draws continuous code rows, not every 4th")
     }
     // Rows outside the picture's codes stay empty (only gaps between lit rows are closed).
     CHECK(p.cell(display, lo - 2, 5) == 0);
-    CHECK(p.cell(display, hi + 2, 5) == 0);
+    CHECK(p.cell(display, hi + 5, 5) == 0);
 }
 
 TEST_CASE("display: a gap wider than one 8-bit step stays open")
@@ -139,7 +140,7 @@ TEST_CASE("display: every column gets the same share of samples (1920 samples in
     // so; displayed, every column has the same value.
     auto const& display = p.paint(oneLine(64, 300, 512));
     int const bin = (512 * plan.bins) >> 10;
-    std::uint16_t const first = p.cell(display, bin, 0);
+    std::uint32_t const first = p.cell(display, bin, 0);
     CHECK(first > 0);
     for (int c = 0; c < plan.columns; ++c)
     {
@@ -161,12 +162,12 @@ TEST_CASE("display: the afterglow fades by half every SCOPES_AFTERGLOW_MS, off a
     int const a = (512 * plan.bins) >> 10;
     int const b = (300 * plan.bins) >> 10;
     auto const first = p.paint(packPattern(makePattern("flat", 1920, 1080, 512)), 40);
-    std::uint16_t const full = p.cell(first, a, 100);
+    std::uint32_t const full = p.cell(first, a, 100);
     REQUIRE(full > 4);
     // The next update has nothing at 512: the old trace shows at half after one half-life.
     auto const& next = p.paint(packPattern(makePattern("flat", 1920, 1080, 300)), 100);
     CHECK(p.cell(next, b, 100) == full);
-    CHECK(std::abs(static_cast<int>(p.cell(next, a, 100)) - full / 2) <= 1);
+    CHECK(std::abs(static_cast<int>(p.cell(next, a, 100)) - static_cast<int>(full / 2)) <= 1);
     // After a pause of more than 2 s it starts again.
     auto const& later = p.paint(packPattern(makePattern("flat", 1920, 1080, 300)), 2500);
     CHECK(p.cell(later, a, 100) == 0);
@@ -407,11 +408,12 @@ TEST_CASE("SIMD render: every level draws the same bytes as the scalar trace ste
         bool key;
         char const* layout;
         int frames; // frames per update: 40 makes 32-bit cells
+        int zoom = 1;
     };
     for (auto const& c : {Case{"luma", "green", false, "single", 1}, Case{"luma", "picture", false, "single", 1}, Case{"luma", "green", true, "single", 1},
              Case{"ycbcr-parade", "green", false, "single", 1}, Case{"rgb-parade", "green", true, "single", 1}, Case{"yrgb-parade", "green", false, "single", 1},
              Case{"rgb-overlay", "green", false, "single", 1}, Case{"ycbcr-overlay", "green", true, "single", 1}, Case{"vectorscope", "green", false, "single", 1},
-             Case{"vectorscope", "picture", true, "single", 1}, Case{"luma", "green", false, "split", 1}, Case{"luma", "green", false, "single", 40},
+             Case{"vectorscope", "picture", true, "single", 1}, Case{"vectorscope", "green", false, "single", 1, 5}, Case{"luma", "green", false, "split", 1}, Case{"luma", "green", false, "single", 40},
              Case{"rgb-parade", "green", false, "single", 40}})
     {
         CAPTURE(c.mode);
@@ -419,8 +421,10 @@ TEST_CASE("SIMD render: every level draws the same bytes as the scalar trace ste
         CAPTURE(c.key);
         CAPTURE(c.layout);
         CAPTURE(c.frames);
+        CAPTURE(c.zoom);
         DisplaySettings settings;
         settings.mode = c.mode;
+        settings.vectorZoom = c.zoom;
         settings.traceColor = c.colour;
         settings.layout = c.layout;
         InputFormat input = kHd;
@@ -483,4 +487,77 @@ TEST_CASE("SIMD render: every level draws the same bytes as the scalar trace ste
             CHECK(run(level) == reference);
         }
     }
+}
+
+TEST_CASE("display: 8-bit content spreads each hit over its step: an even trace, the counts kept")
+{
+    // A picture with large flat areas at a few 8-bit levels (high codes) and a ramp: the content
+    // is 8 bits, so a flat level is 4 rows of the same value, not one bright row and three
+    // filled ones.
+    auto frame = makePattern("flat", 1920, 1080, 64);
+    for (int y = 0; y < 1080; ++y)
+    {
+        auto const code = static_cast<std::uint16_t>(y < 540 ? 64 + 4 * (y * 219 / 539) : 800 + 4 * ((y - 540) / 135));
+        for (int x = 0; x < 1920; ++x)
+        {
+            frame.y[static_cast<std::size_t>(y) * 1920 + static_cast<std::size_t>(x)] = code;
+        }
+    }
+    Painted p{DisplaySettings{}};
+    auto const& plan = p.painter.renderPlan();
+    REQUIRE(plan.unitScale == 4);
+    auto const& display = p.paint(packPattern(frame));
+    CHECK(p.painter.display().eightBit[0]);
+    // The flat level 800: its step's codes 800..803 show the same value (one code each).
+    std::uint32_t const level = p.cell(display, (800 * plan.bins) >> 10, 30);
+    CHECK(level > 0);
+    for (int code = 800; code <= 803; ++code)
+    {
+        int const b = (code * plan.bins) >> 10;
+        if (plan.stepLast[static_cast<std::size_t>(b)] < 0)
+        {
+            CHECK(p.cell(display, b, 30) == level);
+        }
+    }
+    // 10-bit content (a 10-bit ramp) is not spread.
+    Painted ten{DisplaySettings{}};
+    ten.paint(packPattern(makePattern("ramp", 1920, 1080, 512)));
+    CHECK_FALSE(ten.painter.display().eightBit[0]);
+}
+
+TEST_CASE("vectorscope: at 5x the cells between neighbouring chroma codes are closed (no dot lattice)")
+{
+    // Every Cb and Cr code from 480 to 540 (10 bits): at zoom 5 one code is about two cells, so
+    // without the closing every second cell would be empty.
+    Frame422 frame;
+    frame.allocate(1920, 1080);
+    std::fill(frame.y.begin(), frame.y.end(), static_cast<std::uint16_t>(400));
+    for (int y = 0; y < 1080; ++y)
+    {
+        for (int x = 0; x < 960; ++x)
+        {
+            frame.cb[static_cast<std::size_t>(y) * 960 + static_cast<std::size_t>(x)] = static_cast<std::uint16_t>(480 + x * 61 / 960);
+            frame.cr[static_cast<std::size_t>(y) * 960 + static_cast<std::size_t>(x)] = static_cast<std::uint16_t>(480 + y * 61 / 1080);
+        }
+    }
+    DisplaySettings settings;
+    settings.mode = "vectorscope";
+    settings.vectorZoom = 5;
+    Painted p{settings};
+    auto const& plan = p.painter.renderPlan();
+    REQUIRE(plan.bridgeGapH >= 1);
+    auto const& display = p.paint(packPattern(frame));
+    auto const cellOf = [&](int code, int cells) { return ((code - 512) * 5 + kVectorCodes / 2) * cells / kVectorCodes; };
+    int empty = 0;
+    int total = 0;
+    for (int b = cellOf(482, plan.bins); b <= cellOf(538, plan.bins); ++b)
+    {
+        for (int c = cellOf(482, plan.columns); c <= cellOf(538, plan.columns); ++c)
+        {
+            ++total;
+            empty += p.cell(display, b, c) == 0 ? 1 : 0;
+        }
+    }
+    CHECK(total > 100);
+    CHECK(empty == 0);
 }

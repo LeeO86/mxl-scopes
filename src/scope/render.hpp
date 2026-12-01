@@ -170,6 +170,19 @@ struct RenderPlan
     // lights only every 4th code row: about 3 empty rows between them at 1080 lines); 0 in the
     // vectorscope.
     int bridgeGap = 0;
+    // The vectorscope at a zoom where one chroma code is more than one cell: the same gap closing
+    // along a row (bridgeGap along a column), so the cells of neighbouring codes join; 0 else.
+    int bridgeGapH = 0;
+    // §4.4 (1.4): the display cells count in 1/unitScale of a hit: 4 in the waveforms (8-bit
+    // content spreads each hit over the 4 codes of its 8-bit step), 1 in the vectorscope. The
+    // intensity tables are built for these units.
+    int unitScale = 1;
+    // Per bin, the bins whose counts its codes get when a plane's content is 8 bits: the bin of
+    // the 8-bit step (code & ~3) of its first and of its last code (−1: one code only), and
+    // whether the bin holds an 8-bit step itself.
+    std::vector<std::int32_t> stepFirst;
+    std::vector<std::int32_t> stepLast;
+    std::vector<std::uint8_t> stepBin;
     // Per plane and histogram column, the weight × 256 that gives every column the same share of
     // samples (1920 samples in 1722 columns: some columns get two per line, the rest one); empty:
     // all 256 (the vectorscope, or every column with the same samples).
@@ -233,6 +246,13 @@ struct DisplayCells
     std::vector<std::uint32_t> cells32;
     // The afterglow value of each cell × 8; empty when SCOPES_AFTERGLOW_MS is 0.
     std::vector<std::uint32_t> glow;
+    // The counts in display units (RenderPlan::unitScale), 8-bit content spread over its steps,
+    // the vectorscope's rows joined: what the gap closing, the weights and the afterglow start
+    // from. Same layout and cell width as the histogram.
+    std::vector<std::uint16_t> source16;
+    std::vector<std::uint32_t> source32;
+    // Per plane: its content is 8 bits in 10 (markEightBit), so each hit spreads over its step.
+    std::array<bool, kMaxPlanes> eightBit{};
     template <class C>
     [[nodiscard]] C* data()
     {
@@ -261,6 +281,10 @@ struct DisplayCells
 // Sizes `display` for the histogram (cells and, with `afterglow`, the glow values, cleared when
 // they had another size).
 void fitDisplay(Histogram const& hist, DisplayCells& display, bool afterglow);
+// §4.4: per waveform plane, whether its content is 8 bits in 10: at least 16 different 8-bit
+// steps lit and at most 2 % of the counts (in every 4th column) in bins without an 8-bit step.
+// Once per update, before prepareDisplay.
+void markEightBit(RenderPlan const& plan, Histogram const& hist, DisplayCells& display);
 // Fills the display cells of histogram columns [col0, col1) (col0 and col1 even; every bin and
 // plane) from `hist`. `decay` (Q16): the factor the afterglow fades by since the last update,
 // 0 when it starts again. With the picture colour, a luma cell pair that gets a value without

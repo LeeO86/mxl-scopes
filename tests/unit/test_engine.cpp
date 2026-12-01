@@ -363,10 +363,10 @@ TEST_CASE("golden hashes of the default picture")
     // Texts with Blend2D and DejaVu Sans (the default build), else the 8×8 bitmap font.
 #ifdef SCOPES_WITH_BLEND2D
     std::initializer_list<Golden> const goldens = {Golden{"ramp", 8607323095140189430ull}, Golden{"bars75", 17535710280943581695ull}, Golden{"bars100", 1685563661466374873ull},
-        Golden{"flat", 9038984948231426553ull}, Golden{"camera", 9583263979484711607ull}};
+        Golden{"flat", 9038984948231426553ull}, Golden{"camera", 11851328687527365560ull}};
 #else
     std::initializer_list<Golden> const goldens = {Golden{"ramp", 13821711853766737285ull}, Golden{"bars75", 1608078708293595320ull}, Golden{"bars100", 10689912239970163282ull},
-        Golden{"flat", 14827436196761363586ull}, Golden{"camera", 4918904851644236724ull}};
+        Golden{"flat", 14827436196761363586ull}, Golden{"camera", 14278293920738471759ull}};
 #endif
     for (auto const& golden : goldens)
     {

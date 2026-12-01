@@ -434,7 +434,7 @@ std::uint64_t rowSum(C const* cells, int columns)
 template <class C, bool BRIDGE, bool WEIGHT, bool GLOW>
 void displayRow(C const* __restrict r, C const* __restrict lo1, C const* __restrict lo2, C const* __restrict lo3, C const* __restrict hi1,
     C const* __restrict hi2, C const* __restrict hi3, std::uint16_t const* __restrict weight, std::uint32_t* __restrict glow, C* __restrict d,
-    std::size_t c0, std::size_t c1, std::uint32_t gap, std::uint32_t bound, std::uint32_t top, std::uint32_t decay)
+    std::size_t c0, std::size_t c1, std::uint32_t gap, std::uint32_t boundRaw, std::uint32_t scale, std::uint32_t bound, std::uint32_t top, std::uint32_t decay)
 {
     for (std::size_t c = c0; c < c1; ++c)
     {
@@ -455,9 +455,10 @@ void displayRow(C const* __restrict r, C const* __restrict lo1, C const* __restr
             std::uint32_t const fill = std::min(below, above) & (0u - static_cast<std::uint32_t>(da + db <= gap + 1));
             v |= fill & (0u - static_cast<std::uint32_t>(v == 0));
         }
-        // Counts at or above `bound` weigh to the table's end anyway: cut there first, so the
-        // weight fits 32 bits.
-        v = std::min(v, bound);
+        // To display units (× scale; cut at boundRaw first so it fits 16 bits), then cut at
+        // `bound`: counts at or above it weigh to the table's end anyway, and the weight fits
+        // 32 bits.
+        v = std::min(std::min(v, boundRaw) * scale, bound);
         if constexpr (WEIGHT)
         {
             // At least 1: a column never loses a single sample.
@@ -494,6 +495,10 @@ struct DisplayRowArgs
     std::uint32_t* glow;
     C* d;
     std::uint32_t gap;
+    // The counts × scale are display units (1 when the row already is); boundRaw = bound / scale
+    // rounded up.
+    std::uint32_t boundRaw;
+    std::uint32_t scale;
     std::uint32_t bound;
     std::uint32_t top;
     std::uint32_t decay12;
@@ -518,6 +523,7 @@ void prepareDisplayCells(RenderPlan const& plan, Histogram& hist, DisplayCells& 
     auto const planeCells = columns * static_cast<std::size_t>(plan.bins);
     C const* raw = hist.data<C>();
     C* out = display.data<C>();
+    C* source = sizeof(C) == 4 ? reinterpret_cast<C*>(display.source32.data()) : reinterpret_cast<C*>(display.source16.data());
     std::uint32_t* glow = display.glow.empty() ? nullptr : display.glow.data();
     std::vector<C> zero(columns, 0);
     auto const gap = static_cast<std::uint32_t>(plan.bridgeGap);
@@ -528,18 +534,96 @@ void prepareDisplayCells(RenderPlan const& plan, Histogram& hist, DisplayCells& 
     for (int p = 0; p < plan.planes; ++p)
     {
         auto const i = static_cast<std::size_t>(p);
-        // The tables stop at 65535 (16-bit cells, and the glow's 32-bit arithmetic).
-        auto const top = std::min<std::uint32_t>(plan.planeMax[i], 65535u);
+        // The tables stop at 65532 (16-bit cells, the glow's 32-bit arithmetic, and a multiple
+        // of 4, so bound / scale × scale never passes it).
+        constexpr std::uint32_t kBoundMax = 65532;
+        auto const top = std::min<std::uint32_t>(plan.planeMax[i], kBoundMax);
         auto const* weight = plan.columnWeight[i].size() == columns ? plan.columnWeight[i].data() : nullptr;
         // The count from which every column weighs to `top` or more: top × 256 / the smallest weight.
         std::uint32_t bound = top;
         if (weight != nullptr)
         {
             auto const least = std::max<std::uint32_t>(1, *std::min_element(weight, weight + columns));
-            bound = static_cast<std::uint32_t>(std::min<std::uint64_t>(65535, (static_cast<std::uint64_t>(top) * 256 + least - 1) / least));
+            bound = static_cast<std::uint32_t>(std::min<std::uint64_t>(kBoundMax, (static_cast<std::uint64_t>(top) * 256 + least - 1) / least));
             bound = std::max(bound, top);
         }
-        C const* plane = raw + i * planeCells;
+        C const* rawPlane = raw + i * planeCells;
+        auto const rawRow = [&](int b) { return b < 0 || b >= plan.bins ? zero.data() : rawPlane + static_cast<std::size_t>(b) * columns; };
+        // The counts in display units, columns [c0, c1) of every bin (the steps below read their
+        // neighbour rows, so all bins first):
+        //   - waveform, 8-bit content: each code of a bin gets the count of its 8-bit step's bin
+        //     (a hit spread over the 4 codes of its step, a quarter each: the 4-row pattern of
+        //     8-bit content becomes an even trace, the sum stays); a bin of two codes their mean;
+        //   - vectorscope with bridgeGapH: the cells between neighbouring codes along the row
+        //     closed (as displayRow does along the column), so the zoom shows no dot lattice;
+        //   - any other plane is read as it is and scaled to display units in the steps.
+        bool const eight = display.eightBit[i];
+        auto const gapH = static_cast<std::uint32_t>(plan.bridgeGapH);
+        // A plane whose cells change before the steps below (an 8-bit spread, the vectorscope's
+        // rows joined) goes through `source`; else the steps read the counts and scale them.
+        bool const sourced = eight || (plan.vector && gapH > 0);
+        C const* plane = sourced ? source + i * planeCells : rawPlane;
+        for (int b = 0; sourced && b < plan.bins; ++b)
+        {
+            C const* r = rawRow(b);
+            C* s = source + i * planeCells + static_cast<std::size_t>(b) * columns;
+            if (plan.vector)
+            {
+                for (std::size_t c = c0; c < c1; ++c)
+                {
+                    std::uint32_t v = r[c];
+                    if (v == 0)
+                    {
+                        // The nearest lit cell left and right within 3 and how far each is.
+                        std::uint32_t left = 0, right = 0;
+                        std::uint32_t dl = 4, dr = 4;
+                        for (std::uint32_t k = 3; k >= 1; --k)
+                        {
+                            if (c >= k && r[c - k] != 0)
+                            {
+                                left = r[c - k];
+                                dl = k;
+                            }
+                            if (c + k < columns && r[c + k] != 0)
+                            {
+                                right = r[c + k];
+                                dr = k;
+                            }
+                        }
+                        v = dl + dr - 1 <= gapH ? std::min(left, right) : 0u;
+                    }
+                    s[c] = static_cast<C>(v);
+                }
+                continue;
+            }
+            auto const first = plan.stepFirst[static_cast<std::size_t>(b)];
+            auto const last = plan.stepLast[static_cast<std::size_t>(b)];
+            C const* a = rawRow(first);
+            if (last < 0)
+            {
+                std::copy(a + c0, a + c1, s + c0);
+            }
+            else
+            {
+                // A bin of two codes shows their mean (a count per code, like every row).
+                C const* z = rawRow(last);
+                for (std::size_t c = c0; c < c1; ++c)
+                {
+                    s[c] = static_cast<C>((static_cast<std::uint64_t>(a[c]) + z[c] + 1) >> 1);
+                }
+            }
+        }
+        // Display units per count of a row: 1 for a spread plane (its cells are units already)
+        // and the vectorscope, else unitScale, half of it for a bin of two codes (a count per
+        // code: those rows are not brighter than the others).
+        auto const scaleOf = [&](int b) {
+            if (sourced || plan.vector)
+            {
+                return 1u;
+            }
+            auto const unit = static_cast<std::uint32_t>(plan.unitScale);
+            return plan.stepLast[static_cast<std::size_t>(b)] >= 0 ? std::max(1u, unit / 2) : unit;
+        };
         auto const row = [&](int b) { return b < 0 || b >= plan.bins ? zero.data() : plane + static_cast<std::size_t>(b) * columns; };
         for (int b = 0; b < plan.bins; ++b)
         {
@@ -554,7 +638,9 @@ void prepareDisplayCells(RenderPlan const& plan, Histogram& hist, DisplayCells& 
             C const* const hi2 = row(b + 2);
             C const* const hi3 = row(b + 3);
             // The SIMD step first (whole vectors), displayRow for the rest of the row.
-            std::size_t const done = simd(DisplayRowArgs<C>{r, lo1, lo2, lo3, hi1, hi2, hi3, weight, g, d, gap, bound, top, decay12}, c0, c1);
+            std::uint32_t const scale = scaleOf(b);
+            std::uint32_t const boundRaw = (bound + scale - 1) / scale;
+            std::size_t const done = simd(DisplayRowArgs<C>{r, lo1, lo2, lo3, hi1, hi2, hi3, weight, g, d, gap, boundRaw, scale, bound, top, decay12}, c0, c1);
             auto const run = [&]<bool BRIDGE, bool WEIGHT>() {
                 // Most of a waveform's plot is empty: a block of 32 cells whose own, neighbour and
                 // glow values are all zero is zero.
@@ -575,11 +661,11 @@ void prepareDisplayCells(RenderPlan const& plan, Histogram& hist, DisplayCells& 
                     }
                     if (g != nullptr)
                     {
-                        displayRow<C, BRIDGE, WEIGHT, true>(r, lo1, lo2, lo3, hi1, hi2, hi3, weight, g, d, x0, x1, gap, bound, top, decay12);
+                        displayRow<C, BRIDGE, WEIGHT, true>(r, lo1, lo2, lo3, hi1, hi2, hi3, weight, g, d, x0, x1, gap, boundRaw, scale, bound, top, decay12);
                     }
                     else
                     {
-                        displayRow<C, BRIDGE, WEIGHT, false>(r, lo1, lo2, lo3, hi1, hi2, hi3, weight, g, d, x0, x1, gap, bound, top, decay12);
+                        displayRow<C, BRIDGE, WEIGHT, false>(r, lo1, lo2, lo3, hi1, hi2, hi3, weight, g, d, x0, x1, gap, boundRaw, scale, bound, top, decay12);
                     }
                 }
             };
@@ -613,13 +699,15 @@ void prepareDisplayCells(RenderPlan const& plan, Histogram& hist, DisplayCells& 
                 for (std::size_t j = c0 / 2; j < (c1 + 1) / 2 && j < sumColumns; ++j)
                 {
                     bool const shown = d[2 * j] != 0 || (2 * j + 1 < columns && d[2 * j + 1] != 0);
-                    if (!shown || pairCount(r, j) != 0)
+                    if (!shown || pairCount(rawRow(b), j) != 0)
                     {
                         continue;
                     }
                     std::uint64_t word = 0;
                     bool found = false;
-                    for (int k = 1; k <= static_cast<int>(gap) && !found; ++k)
+                    // Within the gap, and within an 8-bit step's spread.
+                    int const reach = std::max(static_cast<int>(gap), eight ? 3 : 0);
+                    for (int k = 1; k <= reach && !found; ++k)
                     {
                         for (int bb : {b - k, b + k})
                         {
@@ -627,7 +715,7 @@ void prepareDisplayCells(RenderPlan const& plan, Histogram& hist, DisplayCells& 
                             {
                                 continue;
                             }
-                            auto const n = pairCount(row(bb), j);
+                            auto const n = pairCount(rawRow(bb), j);
                             if (n != 0)
                             {
                                 auto const w = sums[static_cast<std::size_t>(bb) * sumColumns + j];

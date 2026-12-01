@@ -414,7 +414,7 @@ struct Avx512Display
                                        _mm512_cmpeq_epi32_mask(v, zero);
                 v = _mm512_mask_mov_epi32(v, fill, _mm512_min_epu32(below, above));
             }
-            v = _mm512_min_epu32(v, bound);
+            v = _mm512_min_epu32(_mm512_mullo_epi32(_mm512_min_epu32(v, _mm512_set1_epi32(static_cast<int>(a.boundRaw))), _mm512_set1_epi32(static_cast<int>(a.scale))), bound);
             if (a.weight != nullptr)
             {
                 // v <= bound <= 65535 and w <= 65535: the product fits 32 bits; at least 1.

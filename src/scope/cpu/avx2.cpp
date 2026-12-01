@@ -396,7 +396,8 @@ namespace
 //   2. the gap: per cell the nearest lit neighbour below (a1, a2, a3) and above and how far
 //      each is, with compare masks (all ones where a cell is empty) instead of branches; an empty
 //      cell between two at most `gap` empty rows apart gets the smaller of the two;
-//   3. cut at `bound`, then the column weight (v × w) >> 8, at least 1 for a lit cell;
+//   3. to display units (× scale, cut at bound), then the column weight (v × w) >> 8, at least
+//      1 for a lit cell;
 //   4. cut at `top`; the afterglow in 32-bit lanes: max(v × 8, glow × decay >> 12).
 struct Avx2Display
 {
@@ -406,6 +407,8 @@ struct Avx2Display
         __m256i const one = _mm256_set1_epi16(1);
         __m256i const limit = _mm256_set1_epi16(static_cast<short>(a.gap + 2));
         __m256i const bound = _mm256_set1_epi16(static_cast<short>(a.bound));
+        __m256i const boundRaw = _mm256_set1_epi16(static_cast<short>(a.boundRaw));
+        __m256i const scale = _mm256_set1_epi16(static_cast<short>(a.scale));
         __m256i const top = _mm256_set1_epi16(static_cast<short>(a.top));
         __m256i const decay = _mm256_set1_epi32(static_cast<int>(a.decay12));
         auto const load = [](std::uint16_t const* p) { return _mm256_loadu_si256(reinterpret_cast<__m256i const*>(p)); };
@@ -456,7 +459,8 @@ struct Avx2Display
                 __m256i const fill = _mm256_and_si256(_mm256_min_epu16(below, above), near);
                 v = _mm256_or_si256(v, _mm256_and_si256(fill, _mm256_cmpeq_epi16(v, zero)));
             }
-            v = _mm256_min_epu16(v, bound);
+            // To display units: min(v, boundRaw) × scale (fits 16 bits), then at most bound.
+            v = _mm256_min_epu16(_mm256_mullo_epi16(_mm256_min_epu16(v, boundRaw), scale), bound);
             if (a.weight != nullptr)
             {
                 // (v × w) >> 8 from the low and high halves of the 32-bit product; above 16 bits
@@ -497,6 +501,8 @@ struct Avx2Display
         __m256i const one = _mm256_set1_epi32(1);
         __m256i const limit = _mm256_set1_epi32(static_cast<int>(a.gap + 2));
         __m256i const bound = _mm256_set1_epi32(static_cast<int>(a.bound));
+        __m256i const boundRaw = _mm256_set1_epi32(static_cast<int>(a.boundRaw));
+        __m256i const scale = _mm256_set1_epi32(static_cast<int>(a.scale));
         __m256i const top = _mm256_set1_epi32(static_cast<int>(a.top));
         __m256i const decay = _mm256_set1_epi32(static_cast<int>(a.decay12));
         auto const load = [](std::uint32_t const* p) { return _mm256_loadu_si256(reinterpret_cast<__m256i const*>(p)); };
@@ -543,7 +549,7 @@ struct Avx2Display
                 __m256i const fill = _mm256_and_si256(_mm256_min_epu32(below, above), near);
                 v = _mm256_or_si256(v, _mm256_and_si256(fill, _mm256_cmpeq_epi32(v, zero)));
             }
-            v = _mm256_min_epu32(v, bound);
+            v = _mm256_min_epu32(_mm256_mullo_epi32(_mm256_min_epu32(v, boundRaw), scale), bound);
             if (a.weight != nullptr)
             {
                 // v <= bound <= 65535 and w <= 65535: the product fits 32 bits.

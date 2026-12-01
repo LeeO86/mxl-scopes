@@ -622,11 +622,11 @@ TEST_CASE("golden hashes of the vectorscope and the picture colour")
 #ifdef SCOPES_WITH_BLEND2D
     std::initializer_list<Golden> const goldens = {Golden{"vectorscope-bars75", "vectorscope", "bars75", "green", 16652886178311499895ull},
         Golden{"vectorscope-bars100", "vectorscope", "bars100", "green", 18407831156163211237ull}, Golden{"vectorscope-scene", "vectorscope", "scene", "green", 17211493552521354971ull},
-        Golden{"vectorscope-picture-scene", "vectorscope", "scene", "picture", 599977872122833672ull}, Golden{"luma-picture-scene", "luma", "scene", "picture", 14158769818014844320ull}};
+        Golden{"vectorscope-picture-scene", "vectorscope", "scene", "picture", 599977872122833672ull}, Golden{"luma-picture-scene", "luma", "scene", "picture", 14399218468563130968ull}};
 #else
     std::initializer_list<Golden> const goldens = {Golden{"vectorscope-bars75", "vectorscope", "bars75", "green", 13534122889612279929ull},
         Golden{"vectorscope-bars100", "vectorscope", "bars100", "green", 10146455861806834799ull}, Golden{"vectorscope-scene", "vectorscope", "scene", "green", 6930819449547387125ull},
-        Golden{"vectorscope-picture-scene", "vectorscope", "scene", "picture", 4635607388831314986ull}, Golden{"luma-picture-scene", "luma", "scene", "picture", 9295329728680824667ull}};
+        Golden{"vectorscope-picture-scene", "vectorscope", "scene", "picture", 4635607388831314986ull}, Golden{"luma-picture-scene", "luma", "scene", "picture", 16132928518056697327ull}};
 #endif
     for (auto const& golden : goldens)
     {

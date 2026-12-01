@@ -287,3 +287,19 @@ The display cells pass with its AVX2 and AVX-512 steps (IMPLEMENTATION_PLAN.md d
 - The display cells pass alone (luma, mandelbrot): 2.8 ms scalar, 0.52 ms AVX2, 0.56 ms AVX-512; with the afterglow on 3.1, 0.81, 0.79 ms. The render column's rest is the trace step (about 2 ms on mandelbrot, the same on every level).
 - Against the same AVX2 runs before the SIMD pass (the 1.4 table above): luma render on bars 2.31 → 1.34 ms (total p99 3.86 → 2.99, within the 4 ms target again), on mandelbrot 5.42 → 4.05 ms; RGB parade on mandelbrot 6.85 → 4.22 ms.
 - AVX-512 is not faster than AVX2 here (the pass is memory-bound, and the analyse step's AVX-512 code is slower on Skylake-SP, §3.2); `SCOPES_SIMD=auto` stays AVX2. The host was shared during the runs; single values vary by about a tenth.
+
+### Corrections after the live test (1.4, 2026-12-02)
+
+The 8-bit spread (each hit over the 4 codes of its step, §4.4 step 0), the per-code rows, the vectorscope's 2D closing at zoom > 1; the waveform planes not spread are read and scaled in the SIMD steps (no extra pass). AVX2, lab class, one thread, ms per update (analyse / render / total p99), before (the SIMD render table above) → after:
+
+| Mode | Picture | before | after |
+| --- | --- | --- | --- |
+| `luma` | bars75 | 1.45 / 1.34 / 2.99 | 1.45 / 1.66 / 3.19 |
+| `luma` | mandelbrot (8-bit) | 1.69 / 4.05 / 6.32 | 1.55 / 4.07 / 5.79 |
+| `rgb-parade` | bars75 | 6.13 / 1.32 / 8.71 | 6.18 / 1.66 / 8.63 |
+| `rgb-parade` | mandelbrot | 6.95 / 4.22 / 12.45 | 6.85 / 4.45 / 12.10 |
+| `split` | bars75 | 4.77 / 1.51 / 7.13 | 4.78 / 1.68 / 7.24 |
+| `split` | mandelbrot | 4.89 / 3.74 / 9.61 | 4.84 / 4.34 / 9.95 |
+| `vectorscope` 5× | mandelbrot (10-bit) | – | 3.08 / 4.44 / 7.66 |
+
+The picture (platform's measures on the luma waveform of the 8-bit test picture): rows brighter than 1.25× their neighbours / darker than 0.8× 92/234 → 75/116, row p99 8.57 → 1.84 (1.3.0: 214/638, 11.1), columns p99 1.07 → 1.05; downscaled 2×2 rows 60/103 → 39/80. The mean brightness of lit pixels is lower (138 → 106): a hit is spread over 4 rows.
