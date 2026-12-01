@@ -7,6 +7,7 @@
 
 #include "media/v210.hpp"
 #include "scope/analyse.hpp"
+#include "scope/cpu/dispatch.hpp"
 #include "scope/measure.hpp"
 #include "scope/settings.hpp"
 
@@ -266,7 +267,9 @@ void fitDisplay(Histogram const& hist, DisplayCells& display, bool afterglow);
 // samples of its own (a closed gap, an afterglow) gets a colour in its sum word: its nearest lit
 // neighbour's mean in the column within the gap, else neutral. Several column ranges may run on
 // different threads; the result does not depend on the split.
-void prepareDisplay(RenderPlan const& plan, Histogram& hist, DisplayCells& display, int col0, int col1, std::uint32_t decay);
+// `level`: the same code compiled for that SIMD level (src/scope/trace_steps.hpp); the same cells.
+void prepareDisplay(RenderPlan const& plan, Histogram& hist, DisplayCells& display, int col0, int col1, std::uint32_t decay,
+    SimdLevel level = SimdLevel::Scalar);
 
 // Histogram -> the plot groups with a trace (graticule behind the trace), row by row. Groups
 // without counts keep the still picture's bytes (background and graticule). Clears the counts.
@@ -278,6 +281,10 @@ void prepareDisplay(RenderPlan const& plan, Histogram& hist, DisplayCells& displ
 // measurements and the picture colour's means.
 void collectTrace(RenderPlan const& plan, Histogram& hist, std::vector<TraceGroup>& trace, int rowBegin = 0, int rowEnd = -1, BinTotals* totals = nullptr,
     DisplayCells const* display = nullptr);
+// The display cells pass of the SIMD units (src/scope/cpu/avx2.cpp, avx512.cpp; the scalar pass
+// without them), after prepareDisplay's checks.
+void prepareDisplayAvx2(RenderPlan const& plan, Histogram& hist, DisplayCells& display, int col0, int col1, std::uint32_t decay);
+void prepareDisplayAvx512(RenderPlan const& plan, Histogram& hist, DisplayCells& display, int col0, int col1, std::uint32_t decay);
 // `parts` + 1 row boundaries from 0 to plotH that never split the rows of one bin.
 std::vector<int> traceRowSplit(RenderPlan const& plan, int parts);
 void applyTrace(std::vector<TraceGroup> const& trace, std::uint8_t* dst);

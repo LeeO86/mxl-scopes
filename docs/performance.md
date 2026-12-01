@@ -261,6 +261,29 @@ The idle-clock effect of §13 shows: the same work takes longer at 25 Hz than ev
 | `vectorscope` | mandelbrot | 3.25 → 3.09 | 2.12 → 2.15 | 6.39 → 5.99 |
 | `yrgb-parade` | mandelbrot | – → 9.95 (scalar 26.7) | – → 5.70 | – → 16.38 |
 
-- The display cells pass (§4.4) is about 1.7 ms on a smooth 8-bit picture and 2.3 ms on a dense one (luma, 1080p); the rest of the render growth is the trace step drawing more lit cells (the closed gaps: on `mandelbrot` 442 000 lit plot pixels against 116 000). The vectorscope has no gaps to close and no column weights.
+- The display cells pass (§4.4) is about 1.7 ms on a smooth 8-bit picture and 2.3 ms on a dense one (luma, 1080p; before its SIMD steps, see "SIMD render" below); the rest of the render growth is the trace step drawing more lit cells (the closed gaps: on `mandelbrot` 442 000 lit plot pixels against 116 000). The vectorscope has no gaps to close and no column weights.
 - Against §13 (luma): bars at 1080p every frame stay under the 4 ms p99 target (3.86). A dense 8-bit picture takes about twice the time of 1.3.0; at the default 25 Hz that is about 0.1 more core. `SCOPES_THREADS=2` splits the display cells pass by columns and the trace step by rows.
 - The picture (the platform's measures, plot of the luma waveform, `mandelbrot`): rows brighter than 1.25× their neighbours 214 → 92, darker than 0.8× 638 → 234 (the rest are real levels of this synthetic picture); lit rows 215 → 760; columns brighter than their neighbours p99 1.16 → 1.07; mean trace brightness of lit pixels 99 → 138 (8-bit RGB of the PNG). On a smooth 8-bit gradient: rows bright/dark 44/140 → 8/16. Downscaled 2×2 (a 960×540 preview or a small tile): rows bright/dark 194/230 → 60/103.
+
+### SIMD render (1.4, 2026-12-01)
+
+The display cells pass with its AVX2 and AVX-512 steps (IMPLEMENTATION_PLAN.md deviation 30); the rest of the trace step is the same baseline code on every level. `mxl-scopes-bench`, lab class (Xeon Gold 6136), one thread, strip 64, steps 1/1, 1920×1080 in and out, `--simd` forced; ms per update, analyse / render (display cells + trace) / total p99. The analyse column is the existing per-level analyse step; the vectorscope analyses with the scalar step on every level.
+
+| Mode | Picture | scalar | AVX2 | AVX-512 |
+| --- | --- | --- | --- | --- |
+| `luma` | bars75 | 5.03 / 2.70 / 8.94 | 1.45 / 1.34 / 2.99 | 1.81 / 1.44 / 5.11 |
+| `luma` | mandelbrot | 5.18 / 6.38 / 11.74 | 1.69 / 4.05 / 6.32 | 1.99 / 4.15 / 6.56 |
+| `ycbcr-parade` | bars75 | 8.79 / 2.92 / 12.98 | 3.49 / 1.71 / 6.82 | 4.00 / 1.83 / 6.42 |
+| `ycbcr-parade` | mandelbrot | 8.99 / 5.80 / 15.57 | 3.83 / 3.57 / 8.04 | 4.46 / 3.76 / 9.23 |
+| `rgb-parade` | bars75 | 18.52 / 2.74 / 21.99 | 6.13 / 1.32 / 8.71 | 6.00 / 1.40 / 8.73 |
+| `rgb-parade` | mandelbrot | 20.00 / 6.85 / 28.17 | 6.95 / 4.22 / 12.45 | 7.00 / 4.31 / 12.42 |
+| `yrgb-parade` | bars75 | 24.48 / 2.74 / 28.52 | 8.43 / 1.68 / 11.09 | 8.91 / 1.89 / 12.96 |
+| `yrgb-parade` | mandelbrot | 26.90 / 6.13 / 34.51 | 10.01 / 4.16 / 15.17 | 10.45 / 4.31 / 16.29 |
+| `vectorscope` | bars75 | 3.37 / 1.69 / 5.45 | 3.38 / 1.72 / 5.66 | 3.40 / 1.85 / 5.43 |
+| `vectorscope` | mandelbrot | 3.42 / 2.20 / 6.44 | 3.41 / 2.08 / 5.96 | 3.42 / 2.21 / 6.28 |
+| `split` (luma + vectorscope) | bars75 | 8.47 / 2.25 / 11.54 | 4.77 / 1.51 / 7.13 | 4.87 / 1.61 / 7.44 |
+| `split` | mandelbrot | 8.57 / 5.29 / 14.76 | 4.89 / 3.74 / 9.61 | 5.04 / 4.05 / 10.34 |
+
+- The display cells pass alone (luma, mandelbrot): 2.8 ms scalar, 0.52 ms AVX2, 0.56 ms AVX-512; with the afterglow on 3.1, 0.81, 0.79 ms. The render column's rest is the trace step (about 2 ms on mandelbrot, the same on every level).
+- Against the same AVX2 runs before the SIMD pass (the 1.4 table above): luma render on bars 2.31 → 1.34 ms (total p99 3.86 → 2.99, within the 4 ms target again), on mandelbrot 5.42 → 4.05 ms; RGB parade on mandelbrot 6.85 → 4.22 ms.
+- AVX-512 is not faster than AVX2 here (the pass is memory-bound, and the analyse step's AVX-512 code is slower on Skylake-SP, §3.2); `SCOPES_SIMD=auto` stays AVX2. The host was shared during the runs; single values vary by about a tenth.

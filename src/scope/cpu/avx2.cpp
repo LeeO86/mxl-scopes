@@ -3,6 +3,7 @@
 // them in their column, and a scalar loop increments the cells. No gathers (§3.2).
 // This file is compiled with -mavx2 -mfma; it is only called after the run-time check.
 #include "scope/analyse.hpp"
+#include "scope/trace_steps.hpp"
 #include "scope/cpu/group.hpp"
 #include "scope/cpu/multi.hpp"
 
@@ -385,5 +386,189 @@ std::uint64_t analyseAvx2(AnalysePlan const& plan, std::uint8_t const* v210, His
         analyseLuma<false>(plan, v210, hist, range);
     }
     return 0;
+}
+
+namespace
+{
+// The display cells pass (trace_steps.hpp displayRow) with AVX2, the same values:
+// 16-bit cells 16 at a time in 16-bit lanes, 32-bit cells 8 at a time. Per vector of cells:
+//   1. all of the row, its six neighbours and the glow zero: zeros (most of a plot is empty);
+//   2. the gap: per cell the nearest lit neighbour below (a1, a2, a3) and above and how far
+//      each is, with compare masks (all ones where a cell is empty) instead of branches; an empty
+//      cell between two at most `gap` empty rows apart gets the smaller of the two;
+//   3. cut at `bound`, then the column weight (v × w) >> 8, at least 1 for a lit cell;
+//   4. cut at `top`; the afterglow in 32-bit lanes: max(v × 8, glow × decay >> 12).
+struct Avx2Display
+{
+    std::size_t operator()(DisplayRowArgs<std::uint16_t> const& a, std::size_t x0, std::size_t x1) const
+    {
+        __m256i const zero = _mm256_setzero_si256();
+        __m256i const one = _mm256_set1_epi16(1);
+        __m256i const limit = _mm256_set1_epi16(static_cast<short>(a.gap + 2));
+        __m256i const bound = _mm256_set1_epi16(static_cast<short>(a.bound));
+        __m256i const top = _mm256_set1_epi16(static_cast<short>(a.top));
+        __m256i const decay = _mm256_set1_epi32(static_cast<int>(a.decay12));
+        auto const load = [](std::uint16_t const* p) { return _mm256_loadu_si256(reinterpret_cast<__m256i const*>(p)); };
+        std::size_t c = x0;
+        for (; c + 16 <= x1; c += 16)
+        {
+            __m256i v = load(a.r + c);
+            __m256i a1 = zero, a2 = zero, a3 = zero, b1 = zero, b2 = zero, b3 = zero;
+            __m256i any = v;
+            if (a.gap > 0)
+            {
+                a1 = load(a.lo1 + c);
+                a2 = load(a.lo2 + c);
+                a3 = load(a.lo3 + c);
+                b1 = load(a.hi1 + c);
+                b2 = load(a.hi2 + c);
+                b3 = load(a.hi3 + c);
+                any = _mm256_or_si256(any, _mm256_or_si256(_mm256_or_si256(a1, a2), _mm256_or_si256(a3, _mm256_or_si256(b1, _mm256_or_si256(b2, b3)))));
+            }
+            __m256i g0 = zero, g1 = zero;
+            if (a.glow != nullptr)
+            {
+                g0 = _mm256_loadu_si256(reinterpret_cast<__m256i const*>(a.glow + c));
+                g1 = _mm256_loadu_si256(reinterpret_cast<__m256i const*>(a.glow + c + 8));
+                any = _mm256_or_si256(any, _mm256_or_si256(g0, g1));
+            }
+            if (_mm256_testz_si256(any, any))
+            {
+                _mm256_storeu_si256(reinterpret_cast<__m256i*>(a.d + c), zero);
+                continue;
+            }
+            if (a.gap > 0)
+            {
+                // za = all ones where the neighbour is empty. below = a1, else a2, else a3.
+                __m256i const za1 = _mm256_cmpeq_epi16(a1, zero);
+                __m256i const za12 = _mm256_and_si256(za1, _mm256_cmpeq_epi16(a2, zero));
+                __m256i const za123 = _mm256_and_si256(za12, _mm256_cmpeq_epi16(a3, zero));
+                __m256i const below = _mm256_or_si256(a1, _mm256_and_si256(za1, _mm256_or_si256(a2, _mm256_and_si256(za12, a3))));
+                __m256i const zb1 = _mm256_cmpeq_epi16(b1, zero);
+                __m256i const zb12 = _mm256_and_si256(zb1, _mm256_cmpeq_epi16(b2, zero));
+                __m256i const zb123 = _mm256_and_si256(zb12, _mm256_cmpeq_epi16(b3, zero));
+                __m256i const above = _mm256_or_si256(b1, _mm256_and_si256(zb1, _mm256_or_si256(b2, _mm256_and_si256(zb12, b3))));
+                // The distances: 1, plus one per empty neighbour on the way (a mask is −1).
+                __m256i const db = _mm256_sub_epi16(_mm256_sub_epi16(_mm256_sub_epi16(one, za1), za12), za123);
+                __m256i const da = _mm256_sub_epi16(_mm256_sub_epi16(_mm256_sub_epi16(one, zb1), zb12), zb123);
+                // da + db − 1 <= gap, i.e. gap + 2 > da + db; only an empty cell is filled.
+                __m256i const near = _mm256_cmpgt_epi16(limit, _mm256_add_epi16(da, db));
+                __m256i const fill = _mm256_and_si256(_mm256_min_epu16(below, above), near);
+                v = _mm256_or_si256(v, _mm256_and_si256(fill, _mm256_cmpeq_epi16(v, zero)));
+            }
+            v = _mm256_min_epu16(v, bound);
+            if (a.weight != nullptr)
+            {
+                // (v × w) >> 8 from the low and high halves of the 32-bit product; above 16 bits
+                // it is at least `top` anyway: 0xffff.
+                __m256i const w = load(a.weight + c);
+                __m256i const lo = _mm256_mullo_epi16(v, w);
+                __m256i const hi = _mm256_mulhi_epu16(v, w);
+                __m256i const over = _mm256_cmpeq_epi16(_mm256_srli_epi16(hi, 8), zero);
+                __m256i weighted = _mm256_or_si256(_mm256_slli_epi16(hi, 8), _mm256_srli_epi16(lo, 8));
+                weighted = _mm256_or_si256(weighted, _mm256_andnot_si256(over, _mm256_set1_epi16(-1)));
+                weighted = _mm256_max_epu16(weighted, one);
+                v = _mm256_andnot_si256(_mm256_cmpeq_epi16(v, zero), weighted);
+            }
+            v = _mm256_min_epu16(v, top);
+            if (a.glow != nullptr)
+            {
+                // 32-bit lanes for the glow: shown = max(v × 8, glow × decay >> 12), v = (shown + 4) >> 3.
+                __m256i v0 = _mm256_cvtepu16_epi32(_mm256_castsi256_si128(v));
+                __m256i v1 = _mm256_cvtepu16_epi32(_mm256_extracti128_si256(v, 1));
+                __m256i const s0 = _mm256_max_epu32(_mm256_slli_epi32(v0, 3), _mm256_srli_epi32(_mm256_mullo_epi32(g0, decay), 12));
+                __m256i const s1 = _mm256_max_epu32(_mm256_slli_epi32(v1, 3), _mm256_srli_epi32(_mm256_mullo_epi32(g1, decay), 12));
+                _mm256_storeu_si256(reinterpret_cast<__m256i*>(a.glow + c), s0);
+                _mm256_storeu_si256(reinterpret_cast<__m256i*>(a.glow + c + 8), s1);
+                v0 = _mm256_srli_epi32(_mm256_add_epi32(s0, _mm256_set1_epi32(4)), 3);
+                v1 = _mm256_srli_epi32(_mm256_add_epi32(s1, _mm256_set1_epi32(4)), 3);
+                // packus works per 128-bit lane: put the four 64-bit quarters back in order.
+                v = _mm256_permute4x64_epi64(_mm256_packus_epi32(v0, v1), 0xd8);
+            }
+            _mm256_storeu_si256(reinterpret_cast<__m256i*>(a.d + c), v);
+        }
+        return c;
+    }
+
+    std::size_t operator()(DisplayRowArgs<std::uint32_t> const& a, std::size_t x0, std::size_t x1) const
+    {
+        // 32-bit cells (an update that does not fit 16 bits): the same steps, 8 cells at a time.
+        __m256i const zero = _mm256_setzero_si256();
+        __m256i const one = _mm256_set1_epi32(1);
+        __m256i const limit = _mm256_set1_epi32(static_cast<int>(a.gap + 2));
+        __m256i const bound = _mm256_set1_epi32(static_cast<int>(a.bound));
+        __m256i const top = _mm256_set1_epi32(static_cast<int>(a.top));
+        __m256i const decay = _mm256_set1_epi32(static_cast<int>(a.decay12));
+        auto const load = [](std::uint32_t const* p) { return _mm256_loadu_si256(reinterpret_cast<__m256i const*>(p)); };
+        std::size_t c = x0;
+        for (; c + 8 <= x1; c += 8)
+        {
+            __m256i v = load(a.r + c);
+            __m256i a1 = zero, a2 = zero, a3 = zero, b1 = zero, b2 = zero, b3 = zero;
+            __m256i any = v;
+            if (a.gap > 0)
+            {
+                a1 = load(a.lo1 + c);
+                a2 = load(a.lo2 + c);
+                a3 = load(a.lo3 + c);
+                b1 = load(a.hi1 + c);
+                b2 = load(a.hi2 + c);
+                b3 = load(a.hi3 + c);
+                any = _mm256_or_si256(any, _mm256_or_si256(_mm256_or_si256(a1, a2), _mm256_or_si256(a3, _mm256_or_si256(b1, _mm256_or_si256(b2, b3)))));
+            }
+            __m256i g = zero;
+            if (a.glow != nullptr)
+            {
+                g = load(a.glow + c);
+                any = _mm256_or_si256(any, g);
+            }
+            if (_mm256_testz_si256(any, any))
+            {
+                _mm256_storeu_si256(reinterpret_cast<__m256i*>(a.d + c), zero);
+                continue;
+            }
+            if (a.gap > 0)
+            {
+                __m256i const za1 = _mm256_cmpeq_epi32(a1, zero);
+                __m256i const za12 = _mm256_and_si256(za1, _mm256_cmpeq_epi32(a2, zero));
+                __m256i const za123 = _mm256_and_si256(za12, _mm256_cmpeq_epi32(a3, zero));
+                __m256i const below = _mm256_or_si256(a1, _mm256_and_si256(za1, _mm256_or_si256(a2, _mm256_and_si256(za12, a3))));
+                __m256i const zb1 = _mm256_cmpeq_epi32(b1, zero);
+                __m256i const zb12 = _mm256_and_si256(zb1, _mm256_cmpeq_epi32(b2, zero));
+                __m256i const zb123 = _mm256_and_si256(zb12, _mm256_cmpeq_epi32(b3, zero));
+                __m256i const above = _mm256_or_si256(b1, _mm256_and_si256(zb1, _mm256_or_si256(b2, _mm256_and_si256(zb12, b3))));
+                __m256i const db = _mm256_sub_epi32(_mm256_sub_epi32(_mm256_sub_epi32(one, za1), za12), za123);
+                __m256i const da = _mm256_sub_epi32(_mm256_sub_epi32(_mm256_sub_epi32(one, zb1), zb12), zb123);
+                __m256i const near = _mm256_cmpgt_epi32(limit, _mm256_add_epi32(da, db));
+                __m256i const fill = _mm256_and_si256(_mm256_min_epu32(below, above), near);
+                v = _mm256_or_si256(v, _mm256_and_si256(fill, _mm256_cmpeq_epi32(v, zero)));
+            }
+            v = _mm256_min_epu32(v, bound);
+            if (a.weight != nullptr)
+            {
+                // v <= bound <= 65535 and w <= 65535: the product fits 32 bits.
+                __m256i const w = _mm256_cvtepu16_epi32(_mm_loadu_si128(reinterpret_cast<__m128i const*>(a.weight + c)));
+                __m256i const weighted = _mm256_max_epu32(_mm256_srli_epi32(_mm256_mullo_epi32(v, w), 8), one);
+                v = _mm256_andnot_si256(_mm256_cmpeq_epi32(v, zero), weighted);
+            }
+            v = _mm256_min_epu32(v, top);
+            if (a.glow != nullptr)
+            {
+                __m256i const shown = _mm256_max_epu32(_mm256_slli_epi32(v, 3), _mm256_srli_epi32(_mm256_mullo_epi32(g, decay), 12));
+                _mm256_storeu_si256(reinterpret_cast<__m256i*>(a.glow + c), shown);
+                v = _mm256_srli_epi32(_mm256_add_epi32(shown, _mm256_set1_epi32(4)), 3);
+            }
+            _mm256_storeu_si256(reinterpret_cast<__m256i*>(a.d + c), v);
+        }
+        return c;
+    }
+};
+} // namespace
+
+// The display cells pass (src/scope/trace_steps.hpp) with the
+// AVX2 step above.
+void prepareDisplayAvx2(RenderPlan const& plan, Histogram& hist, DisplayCells& display, int col0, int col1, std::uint32_t decay)
+{
+    prepareDisplayChecked(plan, hist, display, col0, col1, decay, Avx2Display{});
 }
 } // namespace scopes

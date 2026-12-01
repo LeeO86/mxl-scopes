@@ -99,7 +99,7 @@ bool ScopePainter::trace(Histogram& hist, std::string const& caption, std::strin
     fitDisplay(hist, display_, afterglowMs > 0);
     if (pool_ == nullptr || pool_->threads() == 1)
     {
-        prepareDisplay(render_, hist, display_, 0, render_.columns, decay);
+        prepareDisplay(render_, hist, display_, 0, render_.columns, decay, level_);
         collectTrace(render_, hist, out, 0, -1, totals, &display_);
         return true;
     }
@@ -107,7 +107,7 @@ bool ScopePainter::trace(Histogram& hist, std::string const& caption, std::strin
     // workers each draw their share of the plot rows; in order, the parts are the trace.
     pool_->run([&](int k) {
         auto const i = static_cast<std::size_t>(k);
-        prepareDisplay(render_, hist, display_, columnSplit_[i], columnSplit_[i + 1], decay);
+        prepareDisplay(render_, hist, display_, columnSplit_[i], columnSplit_[i + 1], decay, level_);
     });
     pool_->run([&](int k) {
         auto const i = static_cast<std::size_t>(k);
@@ -134,6 +134,7 @@ ScopeEngine::ScopeEngine(SimdLevel level, int stripColumns, int threads)
     : level_(level)
     , stripColumns_(stripColumns)
 {
+    painter_.setLevel(level);
     if (threads > 1)
     {
         pool_ = std::make_unique<WorkerPool>(std::min(threads, 8));

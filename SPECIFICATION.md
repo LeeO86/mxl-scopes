@@ -195,7 +195,7 @@ The plot area has `C` columns and `B` bins (rows). Defaults: the plot's width an
   1. **Gaps of 8-bit content.** 8-bit content in 10 bits (common on SDI and ST 2110) uses every 4th code. At 1080 lines a code has about one row, so only every 4th row had samples: horizontal stripes and dotted traces. An empty cell whose nearest lit cells above and below in its column are at most `bridgeGap` empty rows apart is drawn at the dimmer of the two. `bridgeGap` = one 8-bit step: ceil(4 × B / 1024) − 1, at most 3 (3 rows at 1080 lines, 1 at 540, none below 256 bins). A wider gap is a gap in the picture and stays open. Not in the vectorscope. With the picture colour such a cell takes its neighbour's mean colour (neutral when it has none).
   2. **Column weights.** With fewer columns than input samples (1920 samples in 1722 columns) some columns get two samples per line and the others one, so every 9th column or so was brighter. Each count is multiplied by round(256 × mean / samples of its column) / 256 (the mean over the columns with samples; at least 1 for a count of 1 or more), so every column has the same share. The YCbCr parade weighs its chroma planes by the chroma samples.
   3. **Afterglow.** `SCOPES_AFTERGLOW_MS` (0–2000, default 160): a cell shows the larger of its new value and its last value faded by 0.5^(time since the last update / `SCOPES_AFTERGLOW_MS`), like the phosphor of an analogue scope; a sample stays visible for a while instead of only until the next update, and pictures that change a lot from one update to the next (large flat areas, then detail) no longer pump. After a pause of more than 2 s, a new plan or a state text it starts again. 0: each update shows only its own counts (before 1.4).
-  The measurements (§4.7) and the picture colour's means still use the counts.
+  The measurements (§4.7) and the picture colour's means still use the counts. The pass has AVX2 and AVX-512 steps (the level of the analyse step) and draws the same cells on every level.
 
 ### 4.5 Graticule
 
@@ -607,7 +607,7 @@ The process figures are the M0 measurements on the lab class (Skylake-SP, 3 GHz;
 
 The vectorscope and the picture colour (1.3) have no targets of their own yet; their engine numbers are in `docs/performance.md` ("1.3.0"): at 1080p the vectorscope takes about what the luma waveform takes on a picture (more on bars), the luma picture colour 2 to 2.5 times the time of the green trace (process on a real 1080p50 flow at 25 Hz: 0.45 against 0.27 core).
 
-The display cells of §4.4 (1.4) add about 1.5–2.5 ms per 1080p update and the trace step draws more lit cells: a dense 8-bit picture takes about twice the render time of 1.3; bars stay within the luma target. The yRGB parade takes about 16 ms per 1080p update (AVX2). Numbers in `docs/performance.md` ("1.4").
+The display cells of §4.4 (1.4) are one more pass over the plot cells, with AVX2 or AVX-512 about 0.5 ms per 1080p update (2.8 ms scalar), and the trace step draws more lit cells: a dense 8-bit picture takes about 1.5 times the render time of 1.3; bars stay within the luma target (p99 3.0 ms, AVX2). The yRGB parade takes about 16 ms per 1080p update (AVX2). Numbers in `docs/performance.md` ("1.4").
 
 The Kubernetes default for the catalog (§15) comes from these numbers.
 

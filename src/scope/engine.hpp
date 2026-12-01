@@ -109,6 +109,11 @@ public:
     {
         return (v210RowBytes(params_.outputWidth) + (params_.key ? alphaRowBytes(params_.outputWidth) : 0)) * static_cast<std::size_t>(params_.outputHeight);
     }
+    // The SIMD level of the display cells pass (src/scope/trace_steps.hpp; the same cells on each).
+    void setLevel(SimdLevel level)
+    {
+        level_ = level;
+    }
     // Strip workers for the trace step (plot rows split between them); null: one thread.
     void setWorkers(WorkerPool* pool)
     {
@@ -118,6 +123,7 @@ public:
 
 private:
     WorkerPool* pool_ = nullptr;
+    SimdLevel level_ = SimdLevel::Scalar;
     std::vector<int> rowSplit_;
     // One trace per worker, each on its own cache lines: the vector's end pointer changes with
     // every group, and two workers on one line would slow each other down (false sharing).

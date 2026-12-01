@@ -79,7 +79,7 @@ int main(int argc, char** argv)
             std::cout << "mxl-scopes-bench [--rasters 1920x1080,3840x2160] [--output 1920x1080] [--simd scalar,avx2,avx512]\n"
                          "                 [--strips 32,64,128] [--steps 1/1,2/1,2/2] [--pattern random|bars75|ramp|flat]\n"
                          "                 [--v210 FILE] (raw v210 frames of the raster, e.g. from ffmpeg -c:v v210 -f rawvideo)\n"
-                         "                 [--iterations 200] [--modes luma,ycbcr-parade,rgb-parade,rgb-overlay,ycbcr-overlay,vectorscope] [--threads 1]\n"
+                         "                 [--iterations 200] [--modes luma,ycbcr-parade,rgb-parade,yrgb-parade,rgb-overlay,ycbcr-overlay,vectorscope,split] [--threads 1]\n"
                          "                 [--trace-color green|picture] [--zoom 1|2|5]\n"
                          "mxl-scopes-bench --golden DIR   (writes the golden pictures as PNG)\n";
             return 0;
@@ -250,7 +250,9 @@ int main(int argc, char** argv)
                 for (auto const& step : steps)
                 {
                     DisplaySettings settings;
-                    settings.mode = mode;
+                    // `split`: the luma waveform with the vectorscope beside it (SCOPES_LAYOUT=split).
+                    settings.mode = mode == "split" ? "luma" : mode;
+                    settings.layout = mode == "split" ? "split" : "single";
                     settings.traceColor = traceColor;
                     settings.vectorZoom = zoom;
                     settings.lineStep = std::stoi(step.substr(0, step.find('/')));

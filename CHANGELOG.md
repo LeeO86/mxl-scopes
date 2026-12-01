@@ -19,7 +19,8 @@ Fixes and features from test users comparing the scope with a reference waveform
 - **yRGB parade**: new mode `yrgb-parade` ("yRGB parade"): Y′, R′, G′ and B′ waveforms side by side, four panels. The measurements of the luma waveform and the RGB gamut share.
 - **Split layout**: `SCOPES_LAYOUT=split` (`layout` in `PATCH /api/v1/scope`, a select in the Scope tab): the mode on the left (the luma waveform when the mode is the vectorscope), the vectorscope on the right. New setting `SCOPES_SPLIT_RATIO` (`split_ratio`), 50–80 % of the width for the left part, default 67, live. `/api/v1/output` has `split_x` where the vectorscope's part starts.
 - **Vectorscope centre box**: a box around the centre (neutral), at 1× the size of the colour target boxes, growing with the zoom.
-- `mxl-scopes-bench --png OUT --v210 FILE`: one picture of a raw v210 frame as PNG (with `--modes`, `--trace-color`, `--layout`, `--zoom`).
+- `mxl-scopes-bench --png OUT --v210 FILE`: one picture of a raw v210 frame as PNG (with `--modes`, `--trace-color`, `--layout`, `--zoom`). `--modes split` times the split layout.
+- The display cells pass runs with AVX2 or AVX-512 (whichever `SCOPES_SIMD` chose; the scalar pass stays): about 5 times faster than scalar (0.5 against 2.8 ms on a dense 1080p picture), the same picture. Luma on bars at 1080p every frame is back at p99 3.0 ms (AVX2).
 
 ## 1.3.0 (2026-11-17)
 

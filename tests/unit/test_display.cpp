@@ -379,3 +379,108 @@ TEST_CASE("config: afterglow, split layout and the yRGB parade (1.4)")
     CHECK_THROWS_AS(loadConfig({{"SCOPES_SPLIT_RATIO", "49"}}, {}), ConfigError);
     CHECK_THROWS_AS(loadConfig({{"SCOPES_LAYOUT", "quad"}}, {}), ConfigError);
 }
+
+TEST_CASE("SIMD render: every level draws the same bytes as the scalar trace step")
+{
+    // The trace steps (src/scope/trace_steps.hpp) per SIMD level: the display cells (gap, weights,
+    // afterglow; 16- and 32-bit cells) and the trace (every mode, picture colour, key, split).
+    std::vector<SimdLevel> levels;
+    if (avx2Compiled() && cpuHasAvx2())
+    {
+        levels.push_back(SimdLevel::Avx2);
+    }
+    if (avx512Compiled() && cpuHasAvx512())
+    {
+        levels.push_back(SimdLevel::Avx512);
+    }
+    if (levels.empty())
+    {
+        MESSAGE("no SIMD level on this CPU or build: skipped");
+        return;
+    }
+    std::vector<std::vector<std::uint8_t>> frames = {eightBitRamp(700, 400), packPattern(makePattern("scene", 1920, 1080, 512)),
+        packPattern(makePattern("bars75", 1920, 1080, 512)), packPattern(makePattern("random", 1920, 1080, 0, 7))};
+    struct Case
+    {
+        char const* mode;
+        char const* colour;
+        bool key;
+        char const* layout;
+        int frames; // frames per update: 40 makes 32-bit cells
+    };
+    for (auto const& c : {Case{"luma", "green", false, "single", 1}, Case{"luma", "picture", false, "single", 1}, Case{"luma", "green", true, "single", 1},
+             Case{"ycbcr-parade", "green", false, "single", 1}, Case{"rgb-parade", "green", true, "single", 1}, Case{"yrgb-parade", "green", false, "single", 1},
+             Case{"rgb-overlay", "green", false, "single", 1}, Case{"ycbcr-overlay", "green", true, "single", 1}, Case{"vectorscope", "green", false, "single", 1},
+             Case{"vectorscope", "picture", true, "single", 1}, Case{"luma", "green", false, "split", 1}, Case{"luma", "green", false, "single", 40},
+             Case{"rgb-parade", "green", false, "single", 40}})
+    {
+        CAPTURE(c.mode);
+        CAPTURE(c.colour);
+        CAPTURE(c.key);
+        CAPTURE(c.layout);
+        CAPTURE(c.frames);
+        DisplaySettings settings;
+        settings.mode = c.mode;
+        settings.traceColor = c.colour;
+        settings.layout = c.layout;
+        InputFormat input = kHd;
+        input.frames = c.frames;
+        auto const run = [&](SimdLevel level) {
+            ScopeEngine engine(level);
+            engine.configure(input, settings, 1920, 1080, c.key);
+            std::vector<std::uint8_t> all;
+            for (auto const& frame : frames)
+            {
+                std::vector<std::uint8_t> out(engine.packedSize());
+                engine.analyse(frame.data());
+                engine.render("Caption", "", out.data());
+                all.insert(all.end(), out.begin(), out.end());
+            }
+            return all;
+        };
+        auto const reference = run(SimdLevel::Scalar);
+        for (auto level : levels)
+        {
+            CAPTURE(simdName(level));
+            CHECK(run(level) == reference);
+        }
+    }
+    // The afterglow with fixed update intervals, 16- and 32-bit cells: the display cells and the
+    // trace groups of each update equal the scalar step's.
+    for (int framesPerUpdate : {1, 40})
+    {
+        CAPTURE(framesPerUpdate);
+        DisplaySettings settings;
+        settings.afterglowMs = 120;
+        InputFormat input = kHd;
+        input.frames = framesPerUpdate;
+        auto const run = [&](SimdLevel level) {
+            ScopeEngine engine(level);
+            engine.configure(input, settings, 1920, 1080);
+            ScopePainter painter;
+            painter.setLevel(level);
+            painter.configure(engine.paintParams());
+            std::vector<std::uint8_t> all;
+            for (auto const& frame : frames)
+            {
+                Histogram hist;
+                engine.analyse(frame.data(), hist);
+                std::vector<TraceGroup> trace;
+                painter.trace(hist, "", "", trace, 1, nullptr, 40);
+                auto const& d = painter.display();
+                auto const* bytes = d.cells16.empty() ? reinterpret_cast<std::uint8_t const*>(d.cells32.data()) : reinterpret_cast<std::uint8_t const*>(d.cells16.data());
+                auto const size = d.cells16.empty() ? 4 * d.cells32.size() : 2 * d.cells16.size();
+                all.insert(all.end(), bytes, bytes + size);
+                auto const* groups = reinterpret_cast<std::uint8_t const*>(trace.data());
+                all.insert(all.end(), groups, groups + trace.size() * sizeof(TraceGroup));
+            }
+            return all;
+        };
+        auto const reference = run(SimdLevel::Scalar);
+        for (auto level : levels)
+        {
+            CAPTURE(simdName(level));
+            CHECK(run(level) == reference);
+        }
+    }
+}
