@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+Fixes and features from test users comparing the scope with a reference waveform monitor on 8-bit content in 10-bit SDI/ST 2110 (luma codes on multiples of 4).
+
+### Fixed
+
+- **Dotted traces and horizontal lines with 8-bit content.** Such a picture uses every 4th code, and at 1080 lines each code has about one plot row, so only every 4th row was lit, with three dark rows in between: horizontal stripes, and traces that looked like dots. The trace step now closes a gap of up to one 8-bit step (3 rows at 1080 lines, 1 at 540) between two lit cells of a column: the empty cell is drawn at the dimmer of its two neighbours. Wider gaps (real gaps in the picture) stay open. Not in the vectorscope.
+- **Bright columns every 8 to 9 pixels.** 1920 samples go into 1722 plot columns, so every 9th column or so got two samples per line and was brighter. Each column is now weighted to the same share of samples (a single sample always stays visible).
+- **Too dim, and pumping.** The brightness now follows a fixed value per sample hit: one hit is about 50 % (before about 21 %), two about 64 %, twelve are full brightness, at the default `SCOPES_INTENSITY` of 100 %. It was never scaled to the brightest cell of a picture; the pumping came from showing each update on its own (`SCOPES_ACCUMULATE=latest`): a picture with large flat areas and the next with detail looked very different. New afterglow (below) smooths it. Golden pictures with a non-saturated trace changed.
+- **Input state flipping between `running` and `holding`** (about 35 times a second, each change logged, the UI showing `holding`) while grains came steadily: the state counted from the grain's origin time, so a flow whose latency is near 3 frames (behind a processing stage) went to `holding` with every grain. `holding` and `no_signal` now count from when the newest grain arrived.
+- **Output flow lost.** When someone removed the output domain or flow while the scope ran, the scope kept writing into a file nobody could open, and the multiviewer showed no signal. The writer now checks the flow's data file once a second; when it is gone or another one, it writes the domain again (same id), creates the flow again, logs `output_flow_lost` and `output_flow_restored`, and counts `mxl_scopes_output_flow_restored_total`.
+- The moiré of the downscaled multiviewer tile and preview came from the empty rows and the double columns; it goes with the two fixes above.
+
+### Added
+
+- **Afterglow**: new setting `SCOPES_AFTERGLOW_MS` (`afterglow_ms` in `PATCH /api/v1/scope`, a slider in the Scope tab), 0–2000 ms, default 160, live. A trace fades to half in that time instead of disappearing at the next update, like the phosphor of an analogue scope. 0 shows each update on its own (as before).
+- **yRGB parade**: new mode `yrgb-parade` ("yRGB parade"): Y′, R′, G′ and B′ waveforms side by side, four panels. The measurements of the luma waveform and the RGB gamut share.
+- **Split layout**: `SCOPES_LAYOUT=split` (`layout` in `PATCH /api/v1/scope`, a select in the Scope tab): the mode on the left (the luma waveform when the mode is the vectorscope), the vectorscope on the right. New setting `SCOPES_SPLIT_RATIO` (`split_ratio`), 50–80 % of the width for the left part, default 67, live. `/api/v1/output` has `split_x` where the vectorscope's part starts.
+- **Vectorscope centre box**: a box around the centre (neutral), at 1× the size of the colour target boxes, growing with the zoom.
+- `mxl-scopes-bench --png OUT --v210 FILE`: one picture of a raw v210 frame as PNG (with `--modes`, `--trace-color`, `--layout`, `--zoom`).
+
 ## 1.3.0 (2026-11-17)
 
 - The graticule is behind the trace now (it was blended over it). A trace on a graticule line keeps its colour: a black picture is a green line on the 0 % line, not a grey one. The trace covers the line by its intensity, so a faint trace still lets the line show. The golden pictures and hashes changed for that.

@@ -9,7 +9,7 @@ void BinTotals::reset(int binCount, int planeCount)
 {
     bins = binCount;
     planes = planeCount;
-    for (int p = 0; p < 3; ++p)
+    for (int p = 0; p < kMaxPlanes; ++p)
     {
         plane[static_cast<std::size_t>(p)].assign(p < planeCount ? static_cast<std::size_t>(binCount) : 0, 0);
     }
@@ -68,7 +68,7 @@ Measurements measure(ScopeKind kind, BinTotals const& totals, std::uint64_t outO
 {
     Measurements m;
     m.codesPerBin = totals.bins > 0 ? 1024.0 / totals.bins : 0;
-    if ((kind == ScopeKind::Luma || kind == ScopeKind::Ycbcr) && totals.planes >= 1)
+    if ((kind == ScopeKind::Luma || kind == ScopeKind::Ycbcr || kind == ScopeKind::Yrgb) && totals.planes >= 1)
     {
         auto const luma = planeStats(totals.plane[0], 64, 940);
         if (luma.total > 0)
@@ -90,7 +90,7 @@ Measurements measure(ScopeKind kind, BinTotals const& totals, std::uint64_t outO
             m.chromaOut = static_cast<double>(cb.below + cb.above + cr.below + cr.above) / static_cast<double>(cb.total + cr.total);
         }
     }
-    if (kind == ScopeKind::Rgb && pixels > 0)
+    if ((kind == ScopeKind::Rgb || kind == ScopeKind::Yrgb) && pixels > 0)
     {
         m.rgbOutOfGamut = static_cast<double>(outOfGamut) / static_cast<double>(pixels);
     }

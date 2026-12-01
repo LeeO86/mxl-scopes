@@ -27,10 +27,16 @@ struct DisplaySettings
     // Vectorscope zoom around the centre: 1, 2 or 5 (§5.3).
     int vectorZoom = 1;
     bool caption = true;
+    // §5.2: `single`, or `split` (1.4): the mode on the left (luma when the mode is the
+    // vectorscope), the vectorscope on the right; splitRatio % of the width for the left part.
     std::string layout = "single";
+    int splitRatio = 67;
     int bgAlpha = 0;
     int inputOffsetGrains = 0;
     int holdMs = 1000;
+    // §4.4: the afterglow's half-life in ms (0: off, each update shows only its own counts).
+    // The engine's default is off; SCOPES_AFTERGLOW_MS defaults to 160 (config.cpp).
+    int afterglowMs = 0;
     int previewFps = 25;
 
     [[nodiscard]] bool operator==(DisplaySettings const&) const = default;
@@ -50,6 +56,10 @@ inline std::string modeTitle(std::string const& mode)
     if (mode == "rgb-parade")
     {
         return "RGB parade";
+    }
+    if (mode == "yrgb-parade")
+    {
+        return "yRGB parade";
     }
     if (mode == "rgb-overlay")
     {

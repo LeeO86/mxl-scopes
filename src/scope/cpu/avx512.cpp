@@ -297,7 +297,7 @@ std::uint64_t analyseAvx512(AnalysePlan const& plan, std::uint8_t const* v210, H
 {
     // The vectorscope takes the scalar step on every level, the luma picture colour the AVX2 step
     // (an AVX-512 CPU has AVX2; IMPLEMENTATION_PLAN.md deviation 27).
-    if (plan.kind == ScopeKind::Vector)
+    if (plan.kind == ScopeKind::Vector || plan.kind == ScopeKind::Yrgb)
     {
         return analyseScalar(plan, v210, hist, range);
     }

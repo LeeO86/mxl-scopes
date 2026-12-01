@@ -179,6 +179,10 @@ ModeLook modeLook(DisplaySettings const& settings)
     {
         return {{0, 1, 2}, {false, false, false}, {"R", "G", "B"}, {red, green, blue}, false};
     }
+    if (settings.mode == "yrgb-parade")
+    {
+        return {{0, 1, 2, 3}, {false, false, false, false}, {"Y", "R", "G", "B"}, {white, red, green, blue}, false};
+    }
     if (settings.mode == "rgb-overlay")
     {
         // Pure primaries: a neutral trace (R′ = G′ = B′) is white.
@@ -330,6 +334,23 @@ void vectorGraticule(RenderPlan& plan, DisplaySettings const& settings, int line
         Target const targets[] = {{"R", 1, 0, 0}, {"Mg", 1, 0, 1}, {"B", 0, 0, 1}, {"Cy", 0, 1, 1}, {"G", 0, 1, 0}, {"Yl", 1, 1, 0}};
         int const box = std::max(3, static_cast<int>(std::lround(side / 100.0)));
         auto const boxAlpha = alphaOf(1.0);
+        // The centre box (1.4): a neutral picture sits in it. It covers the same chroma codes at
+        // every zoom, so it grows with the zoom; at 1× it has the size of the target boxes.
+        {
+            int const half = std::min(box * zoom, static_cast<int>(inner) - 1);
+            int const x0 = static_cast<int>(std::floor(cx)) - half;
+            int const y0 = static_cast<int>(std::floor(cy)) - half;
+            for (int k = 0; k <= 2 * half; ++k)
+            {
+                for (int w = 0; w < width; ++w)
+                {
+                    put(x0 + k, y0 + w, boxAlpha, lineLuma);
+                    put(x0 + k, y0 + 2 * half - w, boxAlpha, lineLuma);
+                    put(x0 + w, y0 + k, boxAlpha, lineLuma);
+                    put(x0 + 2 * half - w, y0 + k, boxAlpha, lineLuma);
+                }
+            }
+        }
         for (auto const& t : targets)
         {
             auto const full = rgbToYcbcr709(t.r, t.g, t.b);
@@ -399,22 +420,33 @@ void vectorGraticule(RenderPlan& plan, DisplaySettings const& settings, int line
 #else
     std::string const times = "x";
 #endif
-    drawText(plan.base, layout.plotX + layout.plotW + 3 * s, layout.plotY, s, std::to_string(zoom) + times, 700);
+    // Inside the raster: in the split layout the plot ends close to its right edge.
+    auto const zoomText = std::to_string(zoom) + times;
+    int const zoomX = std::min(layout.plotX + layout.plotW + 3 * s, layout.width - textWidth(zoomText, s) - 2);
+    drawText(plan.base, zoomX, layout.plotY, s, zoomText, 700);
 }
 } // namespace
 
 int panelCount(std::string const& mode)
 {
-    return mode == "ycbcr-parade" || mode == "rgb-parade" ? 3 : 1;
+    return mode == "ycbcr-parade" || mode == "rgb-parade" ? 3 : mode == "yrgb-parade" ? 4 : 1;
 }
 
-Layout makeModeLayout(int width, int height, std::string const& mode)
+int splitBoundary(int width, int ratio)
 {
-    return makeLayout(width, height, panelCount(mode), mode == "vectorscope");
+    return 6 * static_cast<int>(std::lround(width * std::clamp(ratio, 50, 80) / 100.0 / 6.0));
 }
 
-Layout makeLayout(int width, int height, int panels, bool square)
+Layout makeModeLayout(int width, int height, std::string const& mode, int regionX, int regionW)
 {
+    return makeLayout(width, height, panelCount(mode), mode == "vectorscope", regionX, regionW);
+}
+
+Layout makeLayout(int width, int height, int panels, bool square, int regionX, int regionW)
+{
+    // The margins follow the region's width; the raster (and its packed rows) stays `width`.
+    int const x0 = std::clamp(regionW > 0 ? regionX : 0, 0, width);
+    int const w = regionW > 0 ? std::min(regionW, width - x0) : width;
     Layout layout;
     layout.width = width;
     layout.height = height;
@@ -424,10 +456,10 @@ Layout makeLayout(int width, int height, int panels, bool square)
     int const bottom = std::max(static_cast<int>(std::lround(height * 0.04)), text / 2 + 2);
     // The plot starts and ends on v210 group boundaries (6 pixels), so the renderer packs whole
     // groups of the plot and keeps the still picture's bytes where a group has no trace.
-    layout.plotX = 6 * static_cast<int>(std::lround(width * 0.08 / 6.0));
-    int const right = even(std::max(2, static_cast<int>(std::lround(width * 0.02))));
+    layout.plotX = x0 + 6 * static_cast<int>(std::lround(w * 0.08 / 6.0));
+    int const right = even(std::max(2, static_cast<int>(std::lround(w * 0.02))));
     layout.plotY = top;
-    layout.plotW = ((width - layout.plotX - right) / 6) * 6;
+    layout.plotW = ((x0 + w - layout.plotX - right) / 6) * 6;
     layout.plotH = height - top - bottom;
     layout.captionX = layout.plotX;
     if (square)
@@ -435,24 +467,26 @@ Layout makeLayout(int width, int height, int panels, bool square)
         // §5.3: the largest square of whole v210 groups that fits, in the middle of the raster.
         int const side = std::max(6, (std::min(layout.plotH, layout.plotW) / 6) * 6);
         layout.square = true;
-        layout.plotX = 6 * ((width - side) / 12);
+        layout.plotX = x0 + 6 * ((w - side) / 12);
         layout.plotY = top + (layout.plotH - side) / 2;
         layout.plotW = side;
         layout.plotH = side;
     }
     layout.panelX[0] = layout.plotX;
     layout.panelW = layout.plotW;
-    if (panels == 3)
+    if (panels > 1)
     {
-        // Three equal panels, 4 % gaps (the YCbCr parade's chroma labels sit in them).
-        int const gap = std::max(6, 6 * static_cast<int>(std::lround(width * 0.04 / 6.0)));
-        layout.panels = 3;
-        layout.panelW = std::max(6, ((layout.plotW - 2 * gap) / 3 / 6) * 6);
-        for (int k = 0; k < 3; ++k)
+        // Equal panels, 4 % gaps (the YCbCr parade's chroma labels sit in them; 3 % between the
+        // four panels of the yRGB parade).
+        panels = std::min(panels, kMaxPlanes);
+        int const gap = std::max(6, 6 * static_cast<int>(std::lround(w * (panels == 4 ? 0.03 : 0.04) / 6.0)));
+        layout.panels = panels;
+        layout.panelW = std::max(6, ((layout.plotW - (panels - 1) * gap) / panels / 6) * 6);
+        for (int k = 0; k < panels; ++k)
         {
             layout.panelX[static_cast<std::size_t>(k)] = layout.plotX + k * (layout.panelW + gap);
         }
-        layout.plotW = 3 * layout.panelW + 2 * gap;
+        layout.plotW = panels * layout.panelW + (panels - 1) * gap;
     }
     return layout;
 }
@@ -534,7 +568,7 @@ void setIntensity(RenderPlan& plan, DisplaySettings const& settings, PlaneCounts
 {
     // §4.4: c_ref is the count of a cell that holds all samples of its column (a flat field).
     int const columns = plan.columns;
-    for (int p = 0; p < 3; ++p)
+    for (int p = 0; p < kMaxPlanes; ++p)
     {
         auto const i = static_cast<std::size_t>(p);
         double const cRef = columns > 0 && counts.samples[i] > 0 ? static_cast<double>(counts.samples[i]) / columns : 1.0;
@@ -582,6 +616,10 @@ RenderPlan makeRenderPlan(Layout const& layout, DisplaySettings const& settings,
     plan.columns = columns;
     plan.bins = histogramBins(layout);
     plan.planes = planesOf(scopeKindOf(settings.mode));
+    // §4.4: 8-bit content uses every 4th code, 4 × bins / 1024 rows apart; close the gaps up to
+    // that (3 empty rows at 1080 lines, 1 at 540, none below 256 bins). Not in the vectorscope:
+    // its cells are chroma pairs, a gap there is a gap.
+    plan.bridgeGap = scopeKindOf(settings.mode) == ScopeKind::Vector ? 0 : std::clamp((4 * plan.bins + 1023) / 1024 - 1, 0, 3);
     auto const look = modeLook(settings);
     plan.overlay = look.overlay;
     for (std::size_t c = 0; c < 3; ++c)
@@ -1197,13 +1235,200 @@ std::uint64_t rowSum(C const* cells, int columns)
     return sum;
 }
 
+// One row of display cells (prepareDisplay), [c0, c1). Branch-free per cell, so the compiler
+// vectorises it (baseline code: every engine path gets the same bytes). `lo1..3` and `hi1..3`
+// are the rows of bin − k and bin + k (zeros past the plot).
+template <class C, bool BRIDGE, bool WEIGHT, bool GLOW>
+void displayRow(C const* __restrict r, C const* __restrict lo1, C const* __restrict lo2, C const* __restrict lo3, C const* __restrict hi1,
+    C const* __restrict hi2, C const* __restrict hi3, std::uint16_t const* __restrict weight, std::uint32_t* __restrict glow, C* __restrict d,
+    std::size_t c0, std::size_t c1, std::uint32_t gap, std::uint32_t bound, std::uint32_t top, std::uint32_t decay)
+{
+    for (std::size_t c = c0; c < c1; ++c)
+    {
+        std::uint32_t v = r[c];
+        if constexpr (BRIDGE)
+        {
+            // The nearest lit cell on each side and how far it is (4: none within 3), in plain
+            // arithmetic (z = 1 for an empty cell) so the loop has no branches.
+            std::uint32_t const a1 = lo1[c], a2 = lo2[c], a3 = lo3[c];
+            std::uint32_t const b1 = hi1[c], b2 = hi2[c], b3 = hi3[c];
+            std::uint32_t const za1 = a1 == 0, za2 = a2 == 0, za3 = a3 == 0;
+            std::uint32_t const zb1 = b1 == 0, zb2 = b2 == 0, zb3 = b3 == 0;
+            std::uint32_t const below = a1 + za1 * a2 + za1 * za2 * a3;
+            std::uint32_t const db = 1 + za1 + za1 * za2 + za1 * za2 * za3;
+            std::uint32_t const above = b1 + zb1 * b2 + zb1 * zb2 * b3;
+            std::uint32_t const da = 1 + zb1 + zb1 * zb2 + zb1 * zb2 * zb3;
+            // Empty rows between them: da + db − 1; only an empty cell is filled.
+            std::uint32_t const fill = std::min(below, above) & (0u - static_cast<std::uint32_t>(da + db <= gap + 1));
+            v |= fill & (0u - static_cast<std::uint32_t>(v == 0));
+        }
+        // Counts at or above `bound` weigh to the table's end anyway: cut there first, so the
+        // weight fits 32 bits.
+        v = std::min(v, bound);
+        if constexpr (WEIGHT)
+        {
+            // At least 1: a column never loses a single sample.
+            std::uint32_t const weighted = std::max<std::uint32_t>(1u, (v * weight[c]) >> 8);
+            v = weighted & (0u - static_cast<std::uint32_t>(v != 0));
+        }
+        v = std::min(v, top);
+        if constexpr (GLOW)
+        {
+            // ×8 in 32 bits: v <= 65535 (the tables' largest count), decay Q12.
+            std::uint32_t const faded = (glow[c] * decay) >> 12;
+            std::uint32_t const shown = std::max(v << 3, faded);
+            glow[c] = shown;
+            v = (shown + 4u) >> 3;
+        }
+        d[c] = static_cast<C>(v);
+    }
+}
+
 template <class C>
-void collectTraceCells(RenderPlan const& plan, Histogram& hist, std::vector<TraceGroup>& trace, int rowBegin, int rowEnd, BinTotals* totals)
+void prepareDisplayCells(RenderPlan const& plan, Histogram& hist, DisplayCells& display, int col0, int col1, std::uint32_t decay)
+{
+    auto const columns = static_cast<std::size_t>(plan.columns);
+    auto const planeCells = columns * static_cast<std::size_t>(plan.bins);
+    C const* raw = hist.data<C>();
+    C* out = display.data<C>();
+    std::uint32_t* glow = display.glow.empty() ? nullptr : display.glow.data();
+    std::vector<C> zero(columns, 0);
+    auto const gap = static_cast<std::uint32_t>(plan.bridgeGap);
+    auto const c0 = static_cast<std::size_t>(col0);
+    auto const c1 = static_cast<std::size_t>(col1);
+    // Q16 -> Q12 for the 32-bit glow arithmetic.
+    std::uint32_t const decay12 = (decay + 8) >> 4;
+    for (int p = 0; p < plan.planes; ++p)
+    {
+        auto const i = static_cast<std::size_t>(p);
+        // The tables stop at 65535 (16-bit cells, and the glow's 32-bit arithmetic).
+        auto const top = std::min<std::uint32_t>(plan.planeMax[i], 65535u);
+        auto const* weight = plan.columnWeight[i].size() == columns ? plan.columnWeight[i].data() : nullptr;
+        // The count from which every column weighs to `top` or more: top × 256 / the smallest weight.
+        std::uint32_t bound = top;
+        if (weight != nullptr)
+        {
+            auto const least = std::max<std::uint32_t>(1, *std::min_element(weight, weight + columns));
+            bound = static_cast<std::uint32_t>(std::min<std::uint64_t>(65535, (static_cast<std::uint64_t>(top) * 256 + least - 1) / least));
+            bound = std::max(bound, top);
+        }
+        C const* plane = raw + i * planeCells;
+        auto const row = [&](int b) { return b < 0 || b >= plan.bins ? zero.data() : plane + static_cast<std::size_t>(b) * columns; };
+        for (int b = 0; b < plan.bins; ++b)
+        {
+            C const* r = row(b);
+            auto const offset = i * planeCells + static_cast<std::size_t>(b) * columns;
+            C* d = out + offset;
+            std::uint32_t* g = glow != nullptr ? glow + offset : nullptr;
+            C const* const lo1 = row(b - 1);
+            C const* const lo2 = row(b - 2);
+            C const* const lo3 = row(b - 3);
+            C const* const hi1 = row(b + 1);
+            C const* const hi2 = row(b + 2);
+            C const* const hi3 = row(b + 3);
+            auto const run = [&]<bool BRIDGE, bool WEIGHT>() {
+                // Most of a waveform's plot is empty: a block of 32 cells whose own, neighbour and
+                // glow values are all zero is zero.
+                constexpr std::size_t kBlock = 32;
+                for (std::size_t x0 = c0; x0 < c1; x0 += kBlock)
+                {
+                    std::size_t const x1 = std::min(c1, x0 + kBlock);
+                    std::uint32_t any = 0;
+                    for (std::size_t c = x0; c < x1; ++c)
+                    {
+                        any |= static_cast<std::uint32_t>(r[c]) | (BRIDGE ? static_cast<std::uint32_t>(lo1[c] | lo2[c] | lo3[c] | hi1[c] | hi2[c] | hi3[c]) : 0u) |
+                               (g != nullptr ? g[c] : 0u);
+                    }
+                    if (any == 0)
+                    {
+                        std::fill(d + x0, d + x1, C{0});
+                        continue;
+                    }
+                    if (g != nullptr)
+                    {
+                        displayRow<C, BRIDGE, WEIGHT, true>(r, lo1, lo2, lo3, hi1, hi2, hi3, weight, g, d, x0, x1, gap, bound, top, decay12);
+                    }
+                    else
+                    {
+                        displayRow<C, BRIDGE, WEIGHT, false>(r, lo1, lo2, lo3, hi1, hi2, hi3, weight, g, d, x0, x1, gap, bound, top, decay12);
+                    }
+                }
+            };
+            if (gap > 0 && weight != nullptr)
+            {
+                run.template operator()<true, true>();
+            }
+            else if (gap > 0)
+            {
+                run.template operator()<true, false>();
+            }
+            else if (weight != nullptr)
+            {
+                run.template operator()<false, true>();
+            }
+            else
+            {
+                run.template operator()<false, false>();
+            }
+            if (p == 0 && plan.picture && !plan.vector)
+            {
+                // A pair that shows a value without samples of its own needs a colour: its sum
+                // word is zero (cleared after the last update), so the mean would be code 0.
+                // The nearest lit pair of the column within the gap gives its mean (count 1),
+                // else neutral (512).
+                std::uint64_t* sums = hist.sums.data();
+                auto const sumColumns = static_cast<std::size_t>(plan.sumColumns);
+                auto const pairCount = [&](C const* cells, std::size_t j) {
+                    return static_cast<std::uint32_t>(cells[2 * j]) + (2 * j + 1 < columns ? static_cast<std::uint32_t>(cells[2 * j + 1]) : 0u);
+                };
+                for (std::size_t j = c0 / 2; j < (c1 + 1) / 2 && j < sumColumns; ++j)
+                {
+                    bool const shown = d[2 * j] != 0 || (2 * j + 1 < columns && d[2 * j + 1] != 0);
+                    if (!shown || pairCount(r, j) != 0)
+                    {
+                        continue;
+                    }
+                    std::uint64_t word = 0;
+                    bool found = false;
+                    for (int k = 1; k <= static_cast<int>(gap) && !found; ++k)
+                    {
+                        for (int bb : {b - k, b + k})
+                        {
+                            if (bb < 0 || bb >= plan.bins)
+                            {
+                                continue;
+                            }
+                            auto const n = pairCount(row(bb), j);
+                            if (n != 0)
+                            {
+                                auto const w = sums[static_cast<std::size_t>(bb) * sumColumns + j];
+                                auto const lo = ((w & 0x7fffffffu) + n / 2) / n;
+                                auto const hi = (((w >> 32) & 0x7fffffffu) + n / 2) / n;
+                                word = (hi << 32) | lo;
+                                found = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!found)
+                    {
+                        std::uint64_t const neutral = 512u >> plan.sumShift;
+                        word = (neutral << 32) | neutral;
+                    }
+                    sums[static_cast<std::size_t>(b) * sumColumns + j] = word;
+                }
+            }
+        }
+    }
+}
+
+template <class C>
+void collectTraceCells(RenderPlan const& plan, Histogram& hist, std::vector<TraceGroup>& trace, int rowBegin, int rowEnd, BinTotals* totals, DisplayCells const* display)
 {
     auto const& layout = plan.layout;
     auto const planeCells = static_cast<std::size_t>(plan.columns) * static_cast<std::size_t>(plan.bins);
     auto const rowBytes = v210RowBytes(layout.width);
-    std::array<std::vector<C>, 3> sampled;
+    std::array<std::vector<C>, kMaxPlanes> sampled;
     if (!plan.identityColumns)
     {
         for (int p = 0; p < plan.planes; ++p)
@@ -1221,18 +1446,19 @@ void collectTraceCells(RenderPlan const& plan, Histogram& hist, std::vector<Trac
     {
         auto const row = static_cast<std::size_t>(layout.plotY + r);
         auto const bin = plan.binOfRow[static_cast<std::size_t>(r)];
-        C* rows[3] = {nullptr, nullptr, nullptr};
-        C const* lines[3] = {nullptr, nullptr, nullptr};
+        C* rows[kMaxPlanes] = {};
+        C const* lines[kMaxPlanes] = {};
         for (int p = 0; p < plan.planes; ++p)
         {
             auto const i = static_cast<std::size_t>(p);
             rows[i] = hist.data<C>() + i * planeCells + static_cast<std::size_t>(bin) * static_cast<std::size_t>(plan.columns);
-            lines[i] = rows[i];
+            // The intensities come from the display cells when there are any (§4.4).
+            lines[i] = display != nullptr ? display->data<C>() + i * planeCells + static_cast<std::size_t>(bin) * static_cast<std::size_t>(plan.columns) : rows[i];
             if (!plan.identityColumns)
             {
                 for (int px = 0; px < layout.panelW; ++px)
                 {
-                    sampled[i][static_cast<std::size_t>(px)] = rows[i][plan.columnOf[static_cast<std::size_t>(px)]];
+                    sampled[i][static_cast<std::size_t>(px)] = lines[i][plan.columnOf[static_cast<std::size_t>(px)]];
                 }
                 lines[i] = sampled[i].data();
             }
@@ -1248,7 +1474,7 @@ void collectTraceCells(RenderPlan const& plan, Histogram& hist, std::vector<Trac
         }
         auto gi = plan.graticuleStart[static_cast<std::size_t>(r)];
         auto const gend = plan.graticuleStart[static_cast<std::size_t>(r) + 1];
-        bool had[3] = {false, false, false};
+        bool had[kMaxPlanes] = {};
         for (auto const& panel : plan.panels)
         {
             while (gi < gend && plan.plotGraticule[gi].x < panel.x)
@@ -1301,7 +1527,49 @@ void collectTraceCells(RenderPlan const& plan, Histogram& hist, std::vector<Trac
 }
 } // namespace
 
-void collectTrace(RenderPlan const& plan, Histogram& hist, std::vector<TraceGroup>& trace, int rowBegin, int rowEnd, BinTotals* totals)
+void fitDisplay(Histogram const& hist, DisplayCells& display, bool afterglow)
+{
+    auto const cells = hist.cells();
+    if (hist.wide)
+    {
+        display.cells16.clear();
+        display.cells32.resize(cells);
+    }
+    else
+    {
+        display.cells32.clear();
+        display.cells16.resize(cells);
+    }
+    if (!afterglow)
+    {
+        display.glow.clear();
+    }
+    else if (display.glow.size() != cells)
+    {
+        display.glow.assign(cells, 0);
+    }
+}
+
+void prepareDisplay(RenderPlan const& plan, Histogram& hist, DisplayCells& display, int col0, int col1, std::uint32_t decay)
+{
+    auto const planeCells = static_cast<std::size_t>(plan.columns) * static_cast<std::size_t>(plan.bins);
+    if (hist.cells() != planeCells * static_cast<std::size_t>(plan.planes) || hist.columns != plan.columns || hist.bins != plan.bins)
+    {
+        return;
+    }
+    col0 = std::clamp(col0, 0, plan.columns);
+    col1 = std::clamp(col1, col0, plan.columns);
+    if (hist.wide)
+    {
+        prepareDisplayCells<std::uint32_t>(plan, hist, display, col0, col1, decay);
+    }
+    else
+    {
+        prepareDisplayCells<std::uint16_t>(plan, hist, display, col0, col1, decay);
+    }
+}
+
+void collectTrace(RenderPlan const& plan, Histogram& hist, std::vector<TraceGroup>& trace, int rowBegin, int rowEnd, BinTotals* totals, DisplayCells const* display)
 {
     trace.clear();
     rowEnd = rowEnd < 0 ? plan.layout.plotH : std::min(rowEnd, plan.layout.plotH);
@@ -1314,13 +1582,17 @@ void collectTrace(RenderPlan const& plan, Histogram& hist, std::vector<TraceGrou
     {
         return;
     }
+    if (display != nullptr && (hist.wide ? display->cells32.size() : display->cells16.size()) != hist.cells())
+    {
+        display = nullptr;
+    }
     if (hist.wide)
     {
-        collectTraceCells<std::uint32_t>(plan, hist, trace, rowBegin, rowEnd, totals);
+        collectTraceCells<std::uint32_t>(plan, hist, trace, rowBegin, rowEnd, totals, display);
     }
     else
     {
-        collectTraceCells<std::uint16_t>(plan, hist, trace, rowBegin, rowEnd, totals);
+        collectTraceCells<std::uint16_t>(plan, hist, trace, rowBegin, rowEnd, totals, display);
     }
 }
 

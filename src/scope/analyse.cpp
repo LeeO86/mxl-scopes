@@ -3,6 +3,8 @@
 #include "scope/cpu/group.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <stdexcept>
 #include <string>
 
@@ -21,6 +23,10 @@ ScopeKind scopeKindOf(std::string const& mode)
     if (mode == "vectorscope")
     {
         return ScopeKind::Vector;
+    }
+    if (mode == "yrgb-parade")
+    {
+        return ScopeKind::Yrgb;
     }
     return ScopeKind::Luma;
 }
@@ -300,5 +306,80 @@ std::uint64_t analyseScalarCells(AnalysePlan const& plan, std::uint8_t const* v2
 std::uint64_t analyseScalar(AnalysePlan const& plan, std::uint8_t const* v210, Histogram& hist, StripRange range)
 {
     return plan.wide ? analyseScalarCells<std::uint32_t>(plan, v210, hist, range) : analyseScalarCells<std::uint16_t>(plan, v210, hist, range);
+}
+} // namespace scopes
+
+namespace scopes
+{
+std::array<std::vector<std::uint16_t>, kMaxPlanes> columnWeights(AnalysePlan const& plan)
+{
+    std::array<std::vector<std::uint16_t>, kMaxPlanes> weights;
+    if (plan.kind == ScopeKind::Vector || plan.columns <= 0 || plan.width <= 0)
+    {
+        return weights;
+    }
+    auto const columns = static_cast<std::size_t>(plan.columns);
+    // Samples per column of one line: luma (every taken x) and chroma (taken even x).
+    std::vector<std::uint32_t> luma(columns, 0);
+    std::vector<std::uint32_t> chroma(columns, 0);
+    for (int x = 0; x < plan.width; ++x)
+    {
+        if ((x % 6) % plan.pixelStep != 0)
+        {
+            continue;
+        }
+        auto const c = plan.columnOf[static_cast<std::size_t>(x)];
+        ++luma[c];
+        if (x % 2 == 0)
+        {
+            ++chroma[c];
+        }
+    }
+    auto const weigh = [&](std::vector<std::uint32_t> const& count) {
+        std::uint64_t total = 0;
+        std::uint32_t used = 0;
+        std::uint32_t lo = UINT32_MAX;
+        std::uint32_t hi = 0;
+        for (auto const n : count)
+        {
+            if (n > 0)
+            {
+                total += n;
+                ++used;
+                lo = std::min(lo, n);
+                hi = std::max(hi, n);
+            }
+        }
+        std::vector<std::uint16_t> w;
+        if (used == 0 || lo == hi)
+        {
+            return w;
+        }
+        double const mean = static_cast<double>(total) / used;
+        w.resize(columns, 256);
+        for (std::size_t c = 0; c < columns; ++c)
+        {
+            if (count[c] > 0)
+            {
+                w[c] = static_cast<std::uint16_t>(std::clamp<long>(std::lround(256.0 * mean / count[c]), 1, 65535));
+            }
+        }
+        return w;
+    };
+    weights[0] = weigh(luma);
+    if (plan.kind == ScopeKind::Ycbcr)
+    {
+        weights[1] = weigh(chroma);
+        weights[2] = weights[1];
+    }
+    else
+    {
+        // R′G′B′ (and the yRGB parade's Y′) come from every taken luma sample.
+        for (int p = 1; p < plan.planes; ++p)
+        {
+            weights[static_cast<std::size_t>(p)] = weights[0];
+        }
+    }
+    return weights;
 }
 } // namespace scopes

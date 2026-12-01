@@ -414,13 +414,33 @@ route "99999999-9999-4999-8999-999999999999"
 wait_state running
 sleep 1
 G0="$(metric mxl_scopes_input_grains_total)"; S0="$(metric mxl_scopes_input_grains_skipped_total)"
+L0="$(grep -c 'input_state' "$WORK/scopes.log" || true)"
 sleep 4
 G1="$(metric mxl_scopes_input_grains_total)"; S1="$(metric mxl_scopes_input_grains_skipped_total)"
+L1="$(grep -c 'input_state' "$WORK/scopes.log" || true)"
+# 1.4: the state stays running while grains come (it flipped to holding with every grain when
+# the flow's latency was near 3 frames).
+(( L1 == L0 )) || fail "the input state changed $((L1 - L0)) times in 4 s while grains came"
 echo "1080p50 rgb-parade 25 Hz: $((G1 - G0)) grains read, $((S1 - S0)) skipped in 4 s"
 (( G1 - G0 + S1 - S0 >= 194 && G1 - G0 + S1 - S0 <= 206 )) || fail "read plus skipped is $((G1 - G0 + S1 - S0)) in 4 s, not about 200"
 (( G1 - G0 >= 180 )) || fail "only $((G1 - G0)) of about 200 grains read in 4 s"
 curl -sf -X PATCH -H 'Content-Type: application/json' -d '{"mode":"luma","update_rate":10}' "$API/api/v1/scope" >/dev/null
 kill "$W2"; wait "$W2" 2>/dev/null || true; W2=
+
+# 1.4: someone removes the output domain under the running scope: within a few seconds it is
+# there again (same id), with the same output flow, logged and counted.
+CUR="$(curl -sf "$API/api/v1/output" | json 'd["flow_id"]')"
+DOMAIN_ID="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$WORK/scopes/domain_def.json")"
+rm -rf "$WORK/scopes"
+for _ in $(seq 1 50); do
+  [[ -f "$WORK/scopes/$CUR.mxl-flow/flow_def.json" && -f "$WORK/scopes/domain_def.json" ]] && break
+  sleep 0.1
+done
+[[ -f "$WORK/scopes/$CUR.mxl-flow/flow_def.json" ]] || fail "the output flow was not made again after the domain was removed"
+[[ "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$WORK/scopes/domain_def.json")" == "$DOMAIN_ID" ]] || fail "the restored domain has another id"
+grep -q 'output_flow_restored' "$WORK/scopes.log" || fail "no output_flow_restored in the log"
+(( $(metric mxl_scopes_output_flow_restored_total) >= 1 )) || fail "output_flow_restored_total not counted"
+echo "output domain restored"
 
 kill -TERM "$SC_PID"
 set +e

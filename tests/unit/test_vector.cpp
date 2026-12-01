@@ -620,13 +620,13 @@ TEST_CASE("golden hashes of the vectorscope and the picture colour")
         std::uint64_t hash;
     };
 #ifdef SCOPES_WITH_BLEND2D
-    std::initializer_list<Golden> const goldens = {Golden{"vectorscope-bars75", "vectorscope", "bars75", "green", 17380955653712384831ull},
-        Golden{"vectorscope-bars100", "vectorscope", "bars100", "green", 15799791018308207453ull}, Golden{"vectorscope-scene", "vectorscope", "scene", "green", 708120817668257836ull},
-        Golden{"vectorscope-picture-scene", "vectorscope", "scene", "picture", 9447825310821313191ull}, Golden{"luma-picture-scene", "luma", "scene", "picture", 14225330243929626618ull}};
+    std::initializer_list<Golden> const goldens = {Golden{"vectorscope-bars75", "vectorscope", "bars75", "green", 16652886178311499895ull},
+        Golden{"vectorscope-bars100", "vectorscope", "bars100", "green", 18407831156163211237ull}, Golden{"vectorscope-scene", "vectorscope", "scene", "green", 17211493552521354971ull},
+        Golden{"vectorscope-picture-scene", "vectorscope", "scene", "picture", 599977872122833672ull}, Golden{"luma-picture-scene", "luma", "scene", "picture", 14158769818014844320ull}};
 #else
-    std::initializer_list<Golden> const goldens = {Golden{"vectorscope-bars75", "vectorscope", "bars75", "green", 11188988094391039281ull},
-        Golden{"vectorscope-bars100", "vectorscope", "bars100", "green", 11879374138297924487ull}, Golden{"vectorscope-scene", "vectorscope", "scene", "green", 12397663604212149034ull},
-        Golden{"vectorscope-picture-scene", "vectorscope", "scene", "picture", 3342974221166313741ull}, Golden{"luma-picture-scene", "luma", "scene", "picture", 1138538144545188997ull}};
+    std::initializer_list<Golden> const goldens = {Golden{"vectorscope-bars75", "vectorscope", "bars75", "green", 13534122889612279929ull},
+        Golden{"vectorscope-bars100", "vectorscope", "bars100", "green", 10146455861806834799ull}, Golden{"vectorscope-scene", "vectorscope", "scene", "green", 6930819449547387125ull},
+        Golden{"vectorscope-picture-scene", "vectorscope", "scene", "picture", 4635607388831314986ull}, Golden{"luma-picture-scene", "luma", "scene", "picture", 9295329728680824667ull}};
 #endif
     for (auto const& golden : goldens)
     {

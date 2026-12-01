@@ -157,6 +157,7 @@ export const MODES = [
   { id: "luma", title: "Luma waveform" },
   { id: "ycbcr-parade", title: "YCbCr parade" },
   { id: "rgb-parade", title: "RGB parade" },
+  { id: "yrgb-parade", title: "yRGB parade" },
   { id: "rgb-overlay", title: "RGB overlay" },
   { id: "ycbcr-overlay", title: "YCbCr overlay" },
   { id: "vectorscope", title: "Vectorscope" },

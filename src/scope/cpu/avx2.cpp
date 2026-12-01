@@ -362,7 +362,7 @@ std::uint64_t analyseAvx2(AnalysePlan const& plan, std::uint8_t const* v210, His
 {
     // The vectorscope takes the scalar step on every level: three samples a group, the increments
     // dominate (IMPLEMENTATION_PLAN.md deviation 27).
-    if (plan.kind == ScopeKind::Vector)
+    if (plan.kind == ScopeKind::Vector || plan.kind == ScopeKind::Yrgb)
     {
         return analyseScalar(plan, v210, hist, range);
     }

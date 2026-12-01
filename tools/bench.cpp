@@ -103,7 +103,7 @@ int main(int argc, char** argv)
             std::printf("%s/%s.png\n", dir.c_str(), pattern);
         }
         // The other modes: colour bars and the colour scene.
-        for (auto const* mode : {"ycbcr-parade", "rgb-parade", "rgb-overlay", "ycbcr-overlay"})
+        for (auto const* mode : {"ycbcr-parade", "rgb-parade", "rgb-overlay", "ycbcr-overlay", "yrgb-parade"})
         {
             for (auto const* pattern : {"bars75", "scene"})
             {
@@ -149,6 +149,34 @@ int main(int argc, char** argv)
             std::ofstream(dir + "/" + extra.name + ".png", std::ios::binary) << encodePng(picture, 1);
             std::printf("%s/%s.png\n", dir.c_str(), extra.name);
         }
+        return 0;
+    }
+    if (auto const png = arg(argc, argv, "--png", ""); !png.empty())
+    {
+        // One picture of a raw v210 frame (--v210, 1920x1080) as PNG, for review: --modes takes
+        // the first mode, --trace-color applies.
+        auto const file = arg(argc, argv, "--v210", "");
+        std::ifstream in(file, std::ios::binary);
+        std::vector<std::uint8_t> frame(v210RowBytes(1920) * 1080u);
+        if (!in.read(reinterpret_cast<char*>(frame.data()), static_cast<std::streamsize>(frame.size())))
+        {
+            std::fprintf(stderr, "--png needs --v210 with one 1920x1080 frame\n");
+            return 2;
+        }
+        DisplaySettings settings;
+        settings.mode = split(arg(argc, argv, "--modes", "luma")).front();
+        settings.traceColor = arg(argc, argv, "--trace-color", "green");
+        settings.layout = arg(argc, argv, "--layout", "single");
+        settings.vectorZoom = std::stoi(arg(argc, argv, "--zoom", "1"));
+        ScopeEngine engine(SimdLevel::Scalar);
+        engine.configure({1920, 1080, v210RowBytes(1920)}, settings, 1920, 1080);
+        std::vector<std::uint8_t> out(engine.packedSize());
+        engine.analyse(frame.data());
+        engine.render(modeTitle(settings.mode), "", out.data());
+        Frame422 picture;
+        picture.allocate(1920, 1080);
+        unpackV210(out.data(), v210RowBytes(1920), picture);
+        std::ofstream(png, std::ios::binary) << encodePng(picture, 1);
         return 0;
     }
     auto const rasters = split(arg(argc, argv, "--rasters", "1920x1080,3840x2160"));

@@ -246,3 +246,21 @@ The test player 1.3.1 (CPUs 31, 33) playing the camera clip as 1080p50 into an M
 | `vectorscope` | picture | 0.21 → 0.23 (7.1 / 2.7 → 7.7 / 2.1) | 0.29 → 0.32 (4.0 / 1.8 → 4.4 / 2.0) |
 
 The idle-clock effect of §13 shows: the same work takes longer at 25 Hz than every frame. The vectorscope figures differ by about a tenth between the two runs in both directions (green and picture alike), within the spread of single 20 s points.
+
+## 1.4 (2026-12-01): display cells, yRGB parade, split layout
+
+`mxl-scopes-bench` on the lab class (Xeon Gold 6136, 3 GHz, one thread, AVX2, strip 64, steps 1/1, 1920×1080 in and out), ms per update, before (1.3.0) → after. `mandelbrot` is an 8-bit picture in 10 bits (`ffmpeg -f lavfi -i mandelbrot … yuv422p → v210`), the kind of content the display cells are for.
+
+| Mode | Picture | analyse | render (display cells + trace) | total p99 |
+| --- | --- | --- | --- | --- |
+| `luma` | bars75 | 1.47 → 1.45 | 0.88 → 2.31 | 2.43 → 3.86 |
+| `luma` | mandelbrot | 1.52 → 1.53 | 1.39 → 5.42 | 3.29 → 7.75 |
+| `ycbcr-parade` | mandelbrot | 3.71 → 3.85 | 1.54 → 5.62 | 6.31 → 10.25 |
+| `rgb-parade` | bars75 | 6.12 → 6.16 | 0.84 → 2.24 | 7.70 → 9.09 |
+| `rgb-parade` | mandelbrot | 6.93 → 6.95 | 3.36 → 6.85 | 11.32 → 14.62 |
+| `vectorscope` | mandelbrot | 3.25 → 3.09 | 2.12 → 2.15 | 6.39 → 5.99 |
+| `yrgb-parade` | mandelbrot | – → 9.95 (scalar 26.7) | – → 5.70 | – → 16.38 |
+
+- The display cells pass (§4.4) is about 1.7 ms on a smooth 8-bit picture and 2.3 ms on a dense one (luma, 1080p); the rest of the render growth is the trace step drawing more lit cells (the closed gaps: on `mandelbrot` 442 000 lit plot pixels against 116 000). The vectorscope has no gaps to close and no column weights.
+- Against §13 (luma): bars at 1080p every frame stay under the 4 ms p99 target (3.86). A dense 8-bit picture takes about twice the time of 1.3.0; at the default 25 Hz that is about 0.1 more core. `SCOPES_THREADS=2` splits the display cells pass by columns and the trace step by rows.
+- The picture (the platform's measures, plot of the luma waveform, `mandelbrot`): rows brighter than 1.25× their neighbours 214 → 92, darker than 0.8× 638 → 234 (the rest are real levels of this synthetic picture); lit rows 215 → 760; columns brighter than their neighbours p99 1.16 → 1.07; mean trace brightness of lit pixels 99 → 138 (8-bit RGB of the PNG). On a smooth 8-bit gradient: rows bright/dark 44/140 → 8/16. Downscaled 2×2 (a 960×540 preview or a small tile): rows bright/dark 194/230 → 60/103.

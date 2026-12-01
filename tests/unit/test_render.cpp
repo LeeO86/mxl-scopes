@@ -310,25 +310,25 @@ TEST_CASE("snapshot scaling keeps one-pixel lines")
 
 TEST_CASE("intensity: brightness grows with the hits per cell (§4.4)")
 {
-    // 1080p: about 1200 samples per column. The log curve: one hit about 21 %, ten about 62 %, a
-    // twentieth of the column (60 hits) full; real pictures have 2 (median) to 50 (p99) hits a cell.
+    // 1080p: about 1200 samples per column. The curve of 1.4 (a fixed brightness per hit, whatever
+    // the picture): one hit about 50 %, two about 64 %, ten about 98 %, twelve full.
     DisplaySettings settings;
     double const cRef = 1920.0 * 1080.0 / 1722.0;
     auto const table = intensityTable(settings, cRef, 65535);
     auto at = [&](std::size_t c) { return static_cast<int>(table[std::min(c, table.size() - 1)]); };
-    CHECK(at(1) > 180);
-    CHECK(at(1) < 260);
-    CHECK(at(2) > at(1));
-    CHECK(at(10) > 550);
-    CHECK(at(10) < 700);
-    CHECK(at(30) > 800);
-    CHECK(at(30) < 950);
-    CHECK(at(static_cast<std::size_t>(cRef / 20) + 1) == 1023);
-    // SCOPES_INTENSITY scales the gain: 200 % is brighter at the same count, 25 % puts one hit at
+    CHECK(at(1) > 480);
+    CHECK(at(1) < 540);
+    CHECK(at(2) > 620);
+    CHECK(at(2) < 690);
+    CHECK(at(10) > 980);
+    CHECK(at(10) < 1023);
+    CHECK(at(12) == 1023);
+    CHECK(table.size() <= 13);
+    // SCOPES_INTENSITY scales the gain: 200 % is brighter at the same count, 5 % puts one hit at
     // SCOPES_TRACE_MIN.
     settings.intensity = 200;
-    CHECK(static_cast<int>(intensityTable(settings, cRef, 65535)[3]) > at(3));
-    settings.intensity = 25;
+    CHECK(static_cast<int>(intensityTable(settings, cRef, 65535)[1]) > at(1));
+    settings.intensity = 5;
     CHECK(static_cast<int>(intensityTable(settings, cRef, 65535)[1]) == settings.traceMin);
 }
 

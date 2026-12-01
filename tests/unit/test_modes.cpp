@@ -419,15 +419,17 @@ TEST_CASE("golden hashes of the other modes")
     };
     // Texts with Blend2D and DejaVu Sans (the default build), else the 8×8 bitmap font.
 #ifdef SCOPES_WITH_BLEND2D
-    std::initializer_list<Golden> const goldens = {Golden{"ycbcr-parade", "bars75", 3152102908446814036ull}, Golden{"ycbcr-parade", "scene", 11602112155844246583ull},
-        Golden{"rgb-parade", "bars75", 18031814477896615841ull}, Golden{"rgb-parade", "scene", 14385091724333455844ull},
-        Golden{"rgb-overlay", "bars75", 17573976724285001356ull}, Golden{"rgb-overlay", "scene", 15027747327454849466ull},
-        Golden{"ycbcr-overlay", "bars75", 16641902732555503328ull}, Golden{"ycbcr-overlay", "scene", 17589383957557055467ull}};
+    std::initializer_list<Golden> const goldens = {Golden{"ycbcr-parade", "bars75", 3152102908446814036ull}, Golden{"ycbcr-parade", "scene", 12674266349764567620ull},
+        Golden{"rgb-parade", "bars75", 18031814477896615841ull}, Golden{"rgb-parade", "scene", 17615257404626400283ull},
+        Golden{"rgb-overlay", "bars75", 17573976724285001356ull}, Golden{"rgb-overlay", "scene", 16017479732109019212ull},
+        Golden{"ycbcr-overlay", "bars75", 16641902732555503328ull}, Golden{"ycbcr-overlay", "scene", 7021370687997727803ull},
+        Golden{"yrgb-parade", "bars75", 6211022776093937192ull}, Golden{"yrgb-parade", "scene", 15808656276945881790ull}};
 #else
-    std::initializer_list<Golden> const goldens = {Golden{"ycbcr-parade", "bars75", 10701286858435520170ull}, Golden{"ycbcr-parade", "scene", 966660872402941393ull},
-             Golden{"rgb-parade", "bars75", 7097764704021622309ull}, Golden{"rgb-parade", "scene", 8937904631545080388ull},
-             Golden{"rgb-overlay", "bars75", 2517492334488171781ull}, Golden{"rgb-overlay", "scene", 3419110660009368523ull},
-             Golden{"ycbcr-overlay", "bars75", 13920702656983015723ull}, Golden{"ycbcr-overlay", "scene", 6383341825178704728ull}};
+    std::initializer_list<Golden> const goldens = {Golden{"ycbcr-parade", "bars75", 10701286858435520170ull}, Golden{"ycbcr-parade", "scene", 4121706495473468018ull},
+             Golden{"rgb-parade", "bars75", 7097764704021622309ull}, Golden{"rgb-parade", "scene", 10392273708750320587ull},
+             Golden{"rgb-overlay", "bars75", 2517492334488171781ull}, Golden{"rgb-overlay", "scene", 7832134640421490349ull},
+             Golden{"ycbcr-overlay", "bars75", 13920702656983015723ull}, Golden{"ycbcr-overlay", "scene", 3173022384889736624ull},
+             Golden{"yrgb-parade", "bars75", 13335627312897960871ull}, Golden{"yrgb-parade", "scene", 5202225029084965649ull}};
 #endif
     for (auto const& golden : goldens)
     {

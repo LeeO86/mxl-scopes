@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -45,6 +46,11 @@ struct PaintParams
     bool key = false;
     // The analyse plan's shift of the picture colour's sums (AnalysePlan::sumShift).
     int sumShift = 0;
+    // Per plane, the column weights of the display cells (columnWeights, RenderPlan::columnWeight).
+    std::array<std::vector<std::uint16_t>, kMaxPlanes> weights;
+    // The part of the raster this scope fills (the split layout, §5.2); regionW 0: all of it.
+    int regionX = 0;
+    int regionW = 0;
     [[nodiscard]] bool operator==(PaintParams const&) const = default;
 };
 
@@ -57,12 +63,20 @@ public:
     // Writes the packed picture (packedSize() bytes) into `dst` and clears the counts. With a
     // state text (NOT ROUTED, NO SIGNAL, ...) or without an input the plot shows no trace.
     // `grains` is the number of grains in the counts; the intensity is normalised to it (§4.4).
-    bool render(Histogram& hist, std::string const& caption, std::string const& state, std::uint8_t* dst, int grains = 1, BinTotals* totals = nullptr);
+    // `elapsedMs`: the time since the last update for the afterglow (§4.4); negative: measured.
+    bool render(Histogram& hist, std::string const& caption, std::string const& state, std::uint8_t* dst, int grains = 1, BinTotals* totals = nullptr,
+        double elapsedMs = -1);
     // The same picture as the still picture plus trace groups: the output writer rewrites only
     // the groups that differ from what an output grain already holds (§2.4).
     // With `totals`, the bin totals of the counts for the measurements (§4.7); returns true when
     // the counts were drawn (an input and no state text), so `totals` holds them.
-    bool trace(Histogram& hist, std::string const& caption, std::string const& state, std::vector<TraceGroup>& trace, int grains = 1, BinTotals* totals = nullptr);
+    bool trace(Histogram& hist, std::string const& caption, std::string const& state, std::vector<TraceGroup>& trace, int grains = 1, BinTotals* totals = nullptr,
+        double elapsedMs = -1);
+    // The display cells of the last update (§4.4).
+    [[nodiscard]] DisplayCells const& display() const
+    {
+        return display_;
+    }
     [[nodiscard]] std::uint8_t const* stillPacked() const
     {
         return stillPacked_->data();
@@ -123,6 +137,12 @@ private:
     bool stillValid_ = false;
     std::uint64_t stillVersion_ = 0;
     std::vector<TraceGroup> trace_;
+    // §4.4: the display cells and, per worker, its histogram columns (even boundaries).
+    DisplayCells display_;
+    std::vector<int> columnSplit_;
+    // When the last update was drawn (the afterglow's fading); unset: the glow starts again.
+    std::chrono::steady_clock::time_point lastUpdate_{};
+    bool glowing_ = false;
 };
 
 // The CPU engine behind the interface of SPECIFICATION §3.2: configure, analyse, render.
@@ -150,13 +170,19 @@ public:
     // The same picture as the still picture (stillShared(), stillVersion()) plus trace groups;
     // the histograms are clear afterwards.
     void trace(std::string const& caption, std::string const& state, std::vector<TraceGroup>& out);
+    // With the split layout (§5.2) the still picture of both scopes.
     [[nodiscard]] std::shared_ptr<std::vector<std::uint8_t> const> stillShared() const
     {
-        return painter_.stillShared();
+        return split_ ? composite_ : painter_.stillShared();
     }
     [[nodiscard]] std::uint64_t stillVersion() const
     {
-        return painter_.stillVersion();
+        return split_ ? compositeVersion_ : painter_.stillVersion();
+    }
+    // The split layout's vectorscope (null with `single`).
+    [[nodiscard]] ScopeEngine const* splitScope() const
+    {
+        return split_.get();
     }
     // Drops the counts of an analysed frame (a torn read, §2.2).
     void clear();
@@ -192,7 +218,7 @@ public:
     // overflowing; at least InputFormat::frames × fields.
     [[nodiscard]] int maxGrains() const
     {
-        return maxGrains_;
+        return split_ ? std::min(maxGrains_, split_->maxGrains()) : maxGrains_;
     }
     // Grains analysed since the last render or trace.
     [[nodiscard]] int grains() const
@@ -220,7 +246,10 @@ public:
     }
 
 private:
-    std::uint64_t analyseRange(std::uint8_t const* v210, Histogram& hist, StripRange range) const;
+    std::uint64_t analyseRange(AnalysePlan const& plan, std::uint8_t const* v210, Histogram& hist, StripRange range) const;
+    // Analyses one frame with `plan` into `hist` (strip workers when there are any); returns the
+    // pixels out of gamut.
+    std::uint64_t analysePlan(AnalysePlan const& plan, std::uint8_t const* v210, Histogram& hist) const;
 
     SimdLevel level_;
     int stripColumns_;
@@ -237,6 +266,12 @@ private:
     bool key_ = false;
     AnalysePlan analyse_;
     Histogram hist_;
+    // The yRGB parade (1.4): its Y′ plane with the luma steps and its R′G′B′ planes with the RGB
+    // steps (both SIMD), each into its own histogram, then added into the four planes.
+    AnalysePlan yrgbLuma_;
+    AnalysePlan yrgbRgb_;
+    mutable Histogram yrgbLumaHist_;
+    mutable Histogram yrgbRgbHist_;
     ScopePainter painter_;
     // The bin totals of the luma and chroma planes (§4.7); the RGB modes measure only the gamut,
     // counted by the analyse step, and skip them, as does the vectorscope (no measurements).
@@ -244,5 +279,19 @@ private:
     Measurements measurements_;
     std::uint64_t measuredUpdates_ = 0;
     void measureUpdate(int grains);
+    // §5.2 split layout: the vectorscope on the right of the raster, its trace groups, and the
+    // still picture of both (left part of ours, right part of its); the version has the top bit
+    // set, so it never equals a version of a single scope's still picture.
+    std::unique_ptr<ScopeEngine> split_;
+    // True for the split layout's vectorscope: its region is set by the scope that owns it.
+    bool child_ = false;
+    DisplaySettings requested_;
+    int regionX_ = 0;
+    int regionW_ = 0;
+    std::vector<TraceGroup> splitTrace_;
+    std::shared_ptr<std::vector<std::uint8_t> const> composite_;
+    std::uint64_t compositeVersion_ = 1ull << 63;
+    std::uint64_t composedOf_[2] = {0, 0};
+    void compose();
 };
 } // namespace scopes

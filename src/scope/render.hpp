@@ -29,7 +29,7 @@ struct Layout
     int textScale = 1;
     int panels = 1;
     // Panel k starts at panelX[k] and is panelW wide; both multiples of 6 (v210 groups).
-    std::array<int, 3> panelX{};
+    std::array<int, kMaxPlanes> panelX{};
     int panelW = 0;
     // The vectorscope's square plot (plotW == plotH).
     bool square = false;
@@ -37,11 +37,16 @@ struct Layout
     int captionX = 0;
 };
 
-// Panels of a mode: 3 for the parades, else 1.
+// Panels of a mode: 3 for the parades, 4 for the yRGB parade, else 1.
 int panelCount(std::string const& mode);
-Layout makeLayout(int width, int height, int panels = 1, bool square = false);
+// `regionX`, `regionW` (multiples of 6): the part of the raster the scope fills (the split
+// layout, §5.2); regionW 0: the whole raster.
+Layout makeLayout(int width, int height, int panels = 1, bool square = false, int regionX = 0, int regionW = 0);
+// §5.2 split layout: the x where the vectorscope's part starts, `ratio` % of the width rounded
+// to a v210 group (6 pixels).
+int splitBoundary(int width, int ratio);
 // The layout of a mode: its panels, square for the vectorscope.
-Layout makeModeLayout(int width, int height, std::string const& mode);
+Layout makeModeLayout(int width, int height, std::string const& mode, int regionX = 0, int regionW = 0);
 // The histogram size for an input `inputWidth` wide (0: no input): columns min(panelW, width),
 // bins min(plotH, 1024). The vectorscope: min(side / 2, 1024) both, whatever the input.
 int histogramColumns(Layout const& layout, int inputWidth);
@@ -70,8 +75,8 @@ struct GraticuleLine
 // plane's samples per column).
 struct PlaneCounts
 {
-    std::array<std::uint64_t, 3> samples{};
-    std::array<std::uint32_t, 3> maxCount{};
+    std::array<std::uint64_t, kMaxPlanes> samples{};
+    std::array<std::uint32_t, kMaxPlanes> maxCount{};
     [[nodiscard]] bool operator==(PlaneCounts const&) const = default;
 };
 
@@ -109,8 +114,8 @@ struct RenderPlan
     // plane's R′G′B′ colour; Y′ in 0..1, Cb and Cr in −0.5..0.5).
     std::array<std::array<double, 3>, 3> overlayYcbcr{};
     // Count -> trace intensity 0..1023 (§4.4) per plane, indexed by min(count, planeMax).
-    std::array<std::vector<std::uint16_t>, 3> planeIntensity;
-    std::array<std::uint32_t, 3> planeMax{};
+    std::array<std::vector<std::uint16_t>, kMaxPlanes> planeIntensity;
+    std::array<std::uint32_t, kMaxPlanes> planeMax{};
     std::vector<TraceColour> colours;
     // Overlay: per plane and count (up to planeMax), the Y′, Cb and Cr contribution of the R′,
     // G′ or B′ trace at that count's intensity, × 64 (the intensity table folded in).
@@ -159,6 +164,15 @@ struct RenderPlan
     std::uint16_t labelAlpha = 0;
     // Bytes of the packed fill (v210) plane; the key plane follows it.
     std::size_t fillBytes = 0;
+    // §4.4, the display cells (prepareDisplay): an empty cell between two lit cells of its column
+    // at most `bridgeGap` rows apart is drawn at the dimmer of the two (8-bit content in 10 bits
+    // lights only every 4th code row: about 3 empty rows between them at 1080 lines); 0 in the
+    // vectorscope.
+    int bridgeGap = 0;
+    // Per plane and histogram column, the weight × 256 that gives every column the same share of
+    // samples (1920 samples in 1722 columns: some columns get two per line, the rest one); empty:
+    // all 256 (the vectorscope, or every column with the same samples).
+    std::array<std::vector<std::uint16_t>, kMaxPlanes> columnWeight;
 };
 
 inline constexpr std::uint16_t kBackgroundY = 64;
@@ -180,10 +194,11 @@ void setIntensity(RenderPlan& plan, DisplaySettings const& settings, PlaneCounts
 // Luma (and tests): every plane with the same counts.
 RenderPlan makeRenderPlan(Layout const& layout, DisplaySettings const& settings, int columns, std::uint64_t samples, std::uint32_t maxCount);
 
-// Gain of the intensity curve at SCOPES_INTENSITY 100 % (§4.4): a cell with 1/20 of its
-// column's samples is at full brightness.
-inline constexpr double kIntensityGain = 20.0;
-// The shape of the logarithmic curve: one hit of a 1080-line picture is about 21 %.
+// Gain of the intensity curve at SCOPES_INTENSITY 100 % (§4.4, 1.4): one sample hit of a
+// 1080-line picture is about 50 % (x ≈ 0.09), eleven hits are full brightness, whatever the
+// picture shows.
+inline constexpr double kIntensityGain = 109.0;
+// The shape of the logarithmic curve.
 inline constexpr double kIntensityLog = 100.0;
 
 // Intensity table of §4.4: I = 1023 × ln(1 + A × x) / ln(1 + A), x = min(1, g × c / c_ref),
@@ -206,13 +221,63 @@ struct TraceGroup
     std::uint8_t key[8] = {};
 };
 
+// The cells the trace step draws (§4.4), in the layout and cell width of the histogram: the
+// counts with the small gaps between code rows closed (RenderPlan::bridgeGap), each column
+// weighted to the same share of samples (RenderPlan::columnWeight), and the afterglow: a cell
+// shows the larger of its new count and its last value faded by the afterglow, so a sample
+// stays visible for a while like the phosphor of an analogue scope.
+struct DisplayCells
+{
+    std::vector<std::uint16_t> cells16;
+    std::vector<std::uint32_t> cells32;
+    // The afterglow value of each cell × 8; empty when SCOPES_AFTERGLOW_MS is 0.
+    std::vector<std::uint32_t> glow;
+    template <class C>
+    [[nodiscard]] C* data()
+    {
+        if constexpr (sizeof(C) == 4)
+        {
+            return cells32.data();
+        }
+        else
+        {
+            return cells16.data();
+        }
+    }
+    template <class C>
+    [[nodiscard]] C const* data() const
+    {
+        if constexpr (sizeof(C) == 4)
+        {
+            return cells32.data();
+        }
+        else
+        {
+            return cells16.data();
+        }
+    }
+};
+// Sizes `display` for the histogram (cells and, with `afterglow`, the glow values, cleared when
+// they had another size).
+void fitDisplay(Histogram const& hist, DisplayCells& display, bool afterglow);
+// Fills the display cells of histogram columns [col0, col1) (col0 and col1 even; every bin and
+// plane) from `hist`. `decay` (Q16): the factor the afterglow fades by since the last update,
+// 0 when it starts again. With the picture colour, a luma cell pair that gets a value without
+// samples of its own (a closed gap, an afterglow) gets a colour in its sum word: its nearest lit
+// neighbour's mean in the column within the gap, else neutral. Several column ranges may run on
+// different threads; the result does not depend on the split.
+void prepareDisplay(RenderPlan const& plan, Histogram& hist, DisplayCells& display, int col0, int col1, std::uint32_t decay);
+
 // Histogram -> the plot groups with a trace (graticule behind the trace), row by row. Groups
 // without counts keep the still picture's bytes (background and graticule). Clears the counts.
 // Plot rows [rowBegin, rowEnd) only (rowEnd −1: to the last); the parts of traceRowSplit can run
 // on different threads and their traces, in order, are the whole trace.
 // With `totals` (sized plan.bins × plan.planes), the samples of each bin of these rows are added
 // to it on the way (the measurements, §4.7).
-void collectTrace(RenderPlan const& plan, Histogram& hist, std::vector<TraceGroup>& trace, int rowBegin = 0, int rowEnd = -1, BinTotals* totals = nullptr);
+// With `display` (prepareDisplay), its cells set the intensities; the counts still give the
+// measurements and the picture colour's means.
+void collectTrace(RenderPlan const& plan, Histogram& hist, std::vector<TraceGroup>& trace, int rowBegin = 0, int rowEnd = -1, BinTotals* totals = nullptr,
+    DisplayCells const* display = nullptr);
 // `parts` + 1 row boundaries from 0 to plotH that never split the rows of one bin.
 std::vector<int> traceRowSplit(RenderPlan const& plan, int parts);
 void applyTrace(std::vector<TraceGroup> const& trace, std::uint8_t* dst);
