@@ -340,9 +340,11 @@ std::vector<SettingDef> const& settingSchema()
         {"SCOPES_INTENSITY", "100", Apply::Live},
         {"SCOPES_TRACE_MIN", "96", Apply::Live},
         {"SCOPES_TRACE_COLOR", "green", Apply::Live},
+        {"SCOPES_AFTERGLOW_MS", "160", Apply::Live},
         {"SCOPES_VECTOR_ZOOM", "1", Apply::Live},
         {"SCOPES_CAPTION", "true", Apply::Live},
         {"SCOPES_LAYOUT", "single", Apply::Live},
+        {"SCOPES_SPLIT_RATIO", "67", Apply::Live},
         {"SCOPES_OUTPUT_FORMAT", "1920x1080", Apply::Flow},
         {"SCOPES_OUTPUT_RATE", "input", Apply::Flow},
         {"SCOPES_OUTPUT_KEY", "false", Apply::Flow},
@@ -419,9 +421,11 @@ std::vector<std::pair<std::string, std::string>> const& scopeFields()
         {"intensity", "SCOPES_INTENSITY"},
         {"trace_min", "SCOPES_TRACE_MIN"},
         {"trace_color", "SCOPES_TRACE_COLOR"},
+        {"afterglow_ms", "SCOPES_AFTERGLOW_MS"},
         {"vector_zoom", "SCOPES_VECTOR_ZOOM"},
         {"caption", "SCOPES_CAPTION"},
         {"layout", "SCOPES_LAYOUT"},
+        {"split_ratio", "SCOPES_SPLIT_RATIO"},
         {"bg_alpha", "SCOPES_BG_ALPHA"},
         {"input_offset_grains", "SCOPES_INPUT_OFFSET_GRAINS"},
         {"hold_ms", "SCOPES_HOLD_MS"},
@@ -468,7 +472,7 @@ Config loadConfig(std::map<std::string, std::string> const& env, std::map<std::s
     Config cfg;
     auto& d = cfg.display;
     // The modes built so far (§5.1); `luma-chroma` is not.
-    d.mode = requireEnum("SCOPES_MODE", raw("SCOPES_MODE"), {"luma", "ycbcr-parade", "rgb-parade", "rgb-overlay", "ycbcr-overlay", "vectorscope"});
+    d.mode = requireEnum("SCOPES_MODE", raw("SCOPES_MODE"), {"luma", "ycbcr-parade", "rgb-parade", "yrgb-parade", "rgb-overlay", "ycbcr-overlay", "vectorscope"});
     d.updateRate = parseUpdateRate(raw("SCOPES_UPDATE_RATE"));
     d.accumulate = requireEnum("SCOPES_ACCUMULATE", raw("SCOPES_ACCUMULATE"), {"latest", "all"});
     d.lineStep = requireInt("SCOPES_LINE_STEP", raw("SCOPES_LINE_STEP"), 1, 8);
@@ -484,13 +488,15 @@ Config loadConfig(std::map<std::string, std::string> const& env, std::map<std::s
     d.intensity = requireInt("SCOPES_INTENSITY", raw("SCOPES_INTENSITY"), 1, 1000);
     d.traceMin = requireInt("SCOPES_TRACE_MIN", raw("SCOPES_TRACE_MIN"), 0, 1023);
     d.traceColor = requireEnum("SCOPES_TRACE_COLOR", raw("SCOPES_TRACE_COLOR"), {"green", "white", "amber", "picture"});
+    d.afterglowMs = requireInt("SCOPES_AFTERGLOW_MS", raw("SCOPES_AFTERGLOW_MS"), 0, 2000);
     d.vectorZoom = requireInt("SCOPES_VECTOR_ZOOM", raw("SCOPES_VECTOR_ZOOM"), 1, 5);
     if (d.vectorZoom != 1 && d.vectorZoom != 2 && d.vectorZoom != 5)
     {
         throw ConfigError("SCOPES_VECTOR_ZOOM must be 1, 2 or 5");
     }
     d.caption = requireBool("SCOPES_CAPTION", raw("SCOPES_CAPTION"));
-    d.layout = requireEnum("SCOPES_LAYOUT", raw("SCOPES_LAYOUT"), {"single"});
+    d.layout = requireEnum("SCOPES_LAYOUT", raw("SCOPES_LAYOUT"), {"single", "split"});
+    d.splitRatio = requireInt("SCOPES_SPLIT_RATIO", raw("SCOPES_SPLIT_RATIO"), 50, 80);
     d.bgAlpha = requireInt("SCOPES_BG_ALPHA", raw("SCOPES_BG_ALPHA"), 0, 1023);
     d.inputOffsetGrains = requireInt("SCOPES_INPUT_OFFSET_GRAINS", raw("SCOPES_INPUT_OFFSET_GRAINS"), 0, 30);
     d.holdMs = requireInt("SCOPES_HOLD_MS", raw("SCOPES_HOLD_MS"), 0, 60000);

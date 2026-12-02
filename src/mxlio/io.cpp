@@ -25,6 +25,8 @@
 #include <thread>
 #include <tuple>
 
+#include <sys/stat.h>
+
 namespace scopes
 {
 namespace
@@ -264,6 +266,36 @@ struct MediaIo::Impl
         }
     }
 
+    // §11: writes the output domain again after someone removed it (its directory, its
+    // domain_def.json), with the id it had; true when it is there.
+    bool restoreDomain()
+    {
+        std::error_code ec;
+        std::filesystem::create_directories(config.outputDomainDir, ec);
+        if (ec)
+        {
+            return false;
+        }
+        auto const defPath = std::filesystem::path(config.outputDomainDir) / "domain_def.json";
+        if (!std::filesystem::exists(defPath))
+        {
+            std::ofstream out(defPath);
+            out << "{\"id\":\"" << domainId << "\",\"label\":\"mxl-scopes\",\"description\":\"Scopes output domain\",\"tags\":{}}\n";
+            if (!out.flush())
+            {
+                return false;
+            }
+            createdDomain = true;
+        }
+        auto const options = std::filesystem::path(config.outputDomainDir) / "options.json";
+        if (!std::filesystem::exists(options))
+        {
+            std::ofstream out(options);
+            out << "{\"urn:x-mxl:option:history_duration/v1.0\":" << config.historyNs << "}\n";
+        }
+        return true;
+    }
+
     void rendererMain()
     {
         ScopeEngine engine(level, kDefaultStripColumns, config.threads);
@@ -288,6 +320,10 @@ struct MediaIo::Impl
         int fields = 1;
         std::uint64_t newest = 0;
         std::uint64_t newestOrigin = 0;
+        // When the newest grain arrived (TAI ns): HOLDING and NO SIGNAL count from here. From the
+        // grain's origin a flow with a latency near 3 frames (e.g. behind a processing stage)
+        // flipped between running and holding with every grain.
+        std::uint64_t newestArrival = 0;
         std::string metricState;
         RendererView stats;
         std::string shownKey;
@@ -407,7 +443,7 @@ struct MediaIo::Impl
             auto const text = stateText(view.state);
             auto const out = state.outputSettings();
             auto const key = text + "\n" + caption(s) + "\n" + s.mode + "\n" + std::to_string(s.graticuleLevel) + "w" + std::to_string(s.graticuleWidth) + s.graticuleUnits + (s.limitedRange ? "l" : "f") +
-                             std::to_string(out.width) + "x" + std::to_string(out.height) + (out.key ? "a" : "") + std::to_string(s.bgAlpha);
+                             std::to_string(out.width) + "x" + std::to_string(out.height) + (out.key ? "a" : "") + std::to_string(s.bgAlpha) + s.layout + std::to_string(s.splitRatio) + "z" + std::to_string(s.vectorZoom);
             if (key == shownKey && firstFrame.load())
             {
                 return;
@@ -457,14 +493,15 @@ struct MediaIo::Impl
                 wait(50);
                 continue;
             }
-            // §11: the last picture holds for SCOPES_HOLD_MS after the newest grain, then NO SIGNAL.
+            // §11: the last picture holds for SCOPES_HOLD_MS after the newest grain arrived, then NO
+            // SIGNAL; HOLDING after 3 grain times without a new grain.
             auto const staleState = [&](std::uint64_t now) {
                 auto const frameNs = meta.rateNum > 0 ? static_cast<std::uint64_t>(1e9 * meta.rateDen / meta.rateNum) : 40'000'000ull;
-                if (now > newestOrigin + static_cast<std::uint64_t>(settings.holdMs) * 1'000'000ull)
+                if (now > newestArrival + static_cast<std::uint64_t>(settings.holdMs) * 1'000'000ull)
                 {
                     view.state = "no_signal";
                 }
-                else if (now > newestOrigin + 3 * frameNs)
+                else if (now > newestArrival + 3 * frameNs)
                 {
                     view.state = "holding";
                 }
@@ -676,6 +713,7 @@ struct MediaIo::Impl
                 fresh = true;
                 newest = grain.index;
                 newestOrigin = mxlIndexToTimestamp(&rate, grain.index);
+                newestArrival = now;
                 haveGrain = true;
                 ++view.grains;
                 metrics.inc("input_grains_total", {});
@@ -937,6 +975,23 @@ struct MediaIo::Impl
         rate = desiredRate(rate, output.rate);
         OutputView view;
         view.domainId = domainId;
+        // §11: the device and inode of the output flow's data file, checked once a second. When
+        // the file is gone or another one (someone removed the domain or the flow), the scope
+        // would go on writing into a file nobody can open: the domain and the flow are made
+        // again.
+        auto const fileIdentity = [](std::string const& path) -> std::pair<std::uint64_t, std::uint64_t> {
+            struct stat st
+            {
+            };
+            if (::stat(path.c_str(), &st) != 0)
+            {
+                return {0, 0};
+            }
+            return {static_cast<std::uint64_t>(st.st_dev), static_cast<std::uint64_t>(st.st_ino)};
+        };
+        std::string flowFile;
+        std::pair<std::uint64_t, std::uint64_t> flowIdentity{0, 0};
+        auto nextFlowCheck = std::chrono::steady_clock::now() + std::chrono::seconds(1);
         auto open = [&] {
             view.width = output.width;
             view.height = output.height;
@@ -959,6 +1014,8 @@ struct MediaIo::Impl
                 logError("output_flow_failed", {{"flow", flowId}});
             }
             grainCount = writer != nullptr ? flowConfig.discrete.grainCount : 0;
+            flowFile = (std::filesystem::path(config.outputDomainDir) / (flowId + ".mxl-flow") / "data").string();
+            flowIdentity = writer != nullptr ? fileIdentity(flowFile) : std::pair<std::uint64_t, std::uint64_t>{0, 0};
             // A new flow: nothing is known about the contents of its slots.
             slots.assign(grainCount, SlotRecord{});
             black.clear();
@@ -985,6 +1042,41 @@ struct MediaIo::Impl
         while (run.load())
         {
             state.beatWriter(mxlGetTime());
+            if (auto const checkNow = std::chrono::steady_clock::now(); writer != nullptr && checkNow >= nextFlowCheck)
+            {
+                nextFlowCheck = checkNow + std::chrono::seconds(1);
+                if (auto const now = fileIdentity(flowFile); now != flowIdentity)
+                {
+                    bool const domainGone = !std::filesystem::exists(std::filesystem::path(config.outputDomainDir) / "domain_def.json");
+                    logWarn("output_flow_lost", {{"flow", view.flowId}, {"domain", config.outputDomainDir}, {"domain_removed", domainGone ? "true" : "false"}});
+                    metrics.inc("output_flow_restored_total", {});
+                    mxlReleaseFlowWriter(instance, writer);
+                    writer = nullptr;
+                    mxlDestroyInstance(instance);
+                    instance = restoreDomain() ? mxlCreateInstance(config.outputDomainDir.c_str(), nullptr) : nullptr;
+                    if (instance == nullptr)
+                    {
+                        logError("output_domain_open_failed", {{"path", config.outputDomainDir}});
+                        // Try again in a second.
+                        while (run.load() && instance == nullptr)
+                        {
+                            std::this_thread::sleep_for(std::chrono::seconds(1));
+                            instance = restoreDomain() ? mxlCreateInstance(config.outputDomainDir.c_str(), nullptr) : nullptr;
+                        }
+                        if (instance == nullptr)
+                        {
+                            break;
+                        }
+                    }
+                    open();
+                    mxlRate = mxlRational{rate.num, rate.den};
+                    index = mxlGetCurrentIndex(&mxlRate);
+                    if (writer != nullptr)
+                    {
+                        logInfo("output_flow_restored", {{"flow", view.flowId}});
+                    }
+                }
+            }
             if (auto const next = state.outputSettings(); !(next == output))
             {
                 // SCOPES_OUTPUT_FORMAT, _RATE or _KEY changed: a new output flow, a new flow id (§7).
@@ -1186,7 +1278,10 @@ struct MediaIo::Impl
         {
             mxlReleaseFlowWriter(instance, writer);
         }
-        mxlDestroyInstance(instance);
+        if (instance != nullptr)
+        {
+            mxlDestroyInstance(instance);
+        }
     }
 };
 

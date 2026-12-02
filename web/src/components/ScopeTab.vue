@@ -60,6 +60,15 @@ function setSampling(value) {
           <option v-for="mode in MODES" :key="mode.id" :value="mode.id">{{ mode.title }}</option>
         </select>
       </Field>
+      <Field label="Layout" help="Split: the mode on the left, the vectorscope on the right.">
+        <select :value="s.layout" @change="set({ layout: $event.target.value })">
+          <option value="single">single</option>
+          <option value="split">split with the vectorscope</option>
+        </select>
+      </Field>
+      <Field v-if="s.layout === 'split'" :label="`Split ${s.split_ratio ?? ''} % left`">
+        <input type="range" min="50" max="80" :value="s.split_ratio" @input="set({ split_ratio: Number($event.target.value) })" />
+      </Field>
       <Field label="Update rate" help="The overlays run at most 30 Hz (25 Hz from 50p).">
         <select :value="String(s.update_rate)" @change="set({ update_rate: $event.target.value })">
           <option value="frame">every frame</option>
@@ -82,6 +91,9 @@ function setSampling(value) {
       <Field :label="`Intensity ${s.intensity ?? ''} %`">
         <input type="range" min="1" max="1000" :value="s.intensity" @input="set({ intensity: Number($event.target.value) })" />
       </Field>
+      <Field :label="`Afterglow ${s.afterglow_ms ?? ''} ms`" help="How long a trace takes to fade to half; 0 shows each update on its own.">
+        <input type="range" min="0" max="2000" step="20" :value="s.afterglow_ms" @input="set({ afterglow_ms: Number($event.target.value) })" />
+      </Field>
       <Field label="Graticule units">
         <select :value="s.graticule_units" @change="set({ graticule_units: $event.target.value })">
           <option value="mv">mV</option>
@@ -103,7 +115,7 @@ function setSampling(value) {
           <option value="picture">picture colour</option>
         </select>
       </Field>
-      <Field v-if="s.mode === 'vectorscope'" label="Vectorscope zoom">
+      <Field v-if="s.mode === 'vectorscope' || s.layout === 'split'" label="Vectorscope zoom">
         <select :value="String(s.vector_zoom)" @change="set({ vector_zoom: Number($event.target.value) })">
           <option v-for="z in ['1', '2', '5']" :key="z" :value="z">{{ z }}×</option>
         </select>

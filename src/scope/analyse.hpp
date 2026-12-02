@@ -33,12 +33,22 @@ enum class ScopeKind
     Ycbcr,
     Rgb,
     Vector,
+    // §5.1 (1.4): four planes, Y′ and R′, G′, B′ (the yRGB parade).
+    Yrgb,
 };
+// The most histogram planes of a mode (the yRGB parade).
+inline constexpr int kMaxPlanes = 4;
 
 ScopeKind scopeKindOf(std::string const& mode);
+struct AnalysePlan;
+// §4.4: per plane and histogram column, the weight × 256 that gives each column the same share
+// of samples: round(256 × mean / samples of the column), the mean over the columns with samples.
+// Luma planes count the taken luma samples, the YCbCr parade's chroma planes the taken chroma
+// samples. Empty for the vectorscope and for planes whose columns all have the same samples.
+std::array<std::vector<std::uint16_t>, kMaxPlanes> columnWeights(AnalysePlan const& plan);
 inline int planesOf(ScopeKind kind)
 {
-    return kind == ScopeKind::Luma || kind == ScopeKind::Vector ? 1 : 3;
+    return kind == ScopeKind::Luma || kind == ScopeKind::Vector ? 1 : kind == ScopeKind::Yrgb ? 4 : 3;
 }
 
 // §4.8: BT.709 narrow range Y′CbCr -> R′G′B′ in the Y code scale, Q13 coefficients, rounded,
@@ -130,8 +140,8 @@ struct AnalysePlan
     std::vector<std::uint32_t> simdOffW20;
     // Samples analysed per frame and the largest possible count of one cell, per plane; `samples`
     // and `maxCellCount` are plane 0's and the largest of all planes.
-    std::array<std::uint64_t, 3> planeSamples{};
-    std::array<std::uint32_t, 3> planeMaxCell{};
+    std::array<std::uint64_t, kMaxPlanes> planeSamples{};
+    std::array<std::uint32_t, kMaxPlanes> planeMaxCell{};
     std::uint64_t samples = 0;
     std::uint32_t maxCellCount = 0;
     // 32-bit cells: the counts of the grains one update holds could pass 16 bits (§4.3).

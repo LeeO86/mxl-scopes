@@ -6,7 +6,7 @@ Part of [mxl-stack](https://github.com/LeeO86/mxl-stack), a collection of open-s
 
 ![mxl-scopes: RGB parade of colour bars](docs/images/web-ui.png)
 
-**Status: 1.3.0 (M0–M4).** Every stage-1 mode (luma waveform, YCbCr and RGB parades, RGB and YCbCr overlays) and the vectorscope run end to end: MXL in, MXL out (with a key if wanted), NMOS, REST, metrics with the measurements, a web page with a snapshot; strip workers share the work over several cores. A WebRTC preview, a Vue UI and an operator-screen widget show it in the browser. Release notes: [docs/release-notes-1.3.0.md](docs/release-notes-1.3.0.md). CPU per mode: [docs/performance.md](docs/performance.md). What differs from the specification today is listed under "Deviations" in [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md). Read [SPECIFICATION.md](SPECIFICATION.md) for the design.
+**Status: 1.4.0 (M0–M4).** Every stage-1 mode (luma waveform, YCbCr, RGB and yRGB parades, RGB and YCbCr overlays) and the vectorscope run end to end: MXL in, MXL out (with a key if wanted), NMOS, REST, metrics with the measurements, a web page with a snapshot; strip workers share the work over several cores. A WebRTC preview, a Vue UI and an operator-screen widget show it in the browser. Release notes: [docs/release-notes-1.4.0.md](docs/release-notes-1.4.0.md). CPU per mode: [docs/performance.md](docs/performance.md). What differs from the specification today is listed under "Deviations" in [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md). Read [SPECIFICATION.md](SPECIFICATION.md) for the design.
 
 ## At a glance
 
@@ -33,13 +33,15 @@ Environment > `SCOPES_CONFIG_FILE` (flat JSON, else `<SCOPES_STATE_DIR>/config.j
 
 | Key | Default | |
 | --- | --- | --- |
-| `SCOPES_MODE` | `luma` | `luma`, `ycbcr-parade`, `rgb-parade`, `rgb-overlay`, `ycbcr-overlay`, `vectorscope`, live (`luma-chroma` exits 78) |
+| `SCOPES_MODE` | `luma` | `luma`, `ycbcr-parade`, `rgb-parade`, `yrgb-parade`, `rgb-overlay`, `ycbcr-overlay`, `vectorscope`, live (`luma-chroma` exits 78) |
+| `SCOPES_LAYOUT`, `SCOPES_SPLIT_RATIO` | `single`, 67 | live; `split`: the mode on the left (luma for the vectorscope), the vectorscope on the right, the left part 50–80 % of the width |
 | `SCOPES_UPDATE_RATE` | `25` | `frame` or 1–60 Hz, live; the overlays run at most every n-th input frame, at most 30 Hz (25 Hz from 50p) |
 | `SCOPES_ACCUMULATE` | `latest` | `latest` or `all` (every frame between two updates), live |
 | `SCOPES_LINE_STEP`, `SCOPES_PIXEL_STEP` | 1, 1 | live; 32-bit histogram cells when 16 bits would not hold an update (UHD on a small output, a parade, `all`) |
 | `SCOPES_RANGE`, `SCOPES_GRATICULE_UNITS`, `SCOPES_GRATICULE_LEVEL` | `limited`, `mv`, 60 | live |
 | `SCOPES_GRATICULE_WIDTH` | 1 | live; thickness of the graticule lines, 1–4 px (the traces are not lines and keep their size) |
-| `SCOPES_INTENSITY`, `SCOPES_TRACE_MIN`, `SCOPES_TRACE_COLOR`, `SCOPES_CAPTION` | 100, 96, `green`, `true` | live; intensity 1–1000 %; the trace colour (`green`, `white`, `amber`, `picture`) applies to `luma` and `vectorscope` (the parades and the overlays colour each component) |
+| `SCOPES_INTENSITY`, `SCOPES_TRACE_MIN`, `SCOPES_TRACE_COLOR`, `SCOPES_CAPTION` | 100, 96, `green`, `true` | live; intensity 1–1000 % (at 100 % one sample hit is about half brightness; from 1.4 about 100–200 % suits most pictures, a setting raised for 1.3 should be lowered); the trace colour (`green`, `white`, `amber`, `picture`) applies to `luma` and `vectorscope` (the parades and the overlays colour each component) |
+| `SCOPES_AFTERGLOW_MS` | 160 | live, 0–2000: a trace fades to half in this time, like a phosphor; 0 shows each update on its own |
 | `SCOPES_VECTOR_ZOOM` | 1 | `1`, `2` or `5`, live: the vectorscope zoomed around its centre (shown as "2×") |
 | `SCOPES_OUTPUT_FORMAT`, `SCOPES_OUTPUT_RATE` | `1920x1080`, `input` | live with a new output flow id (`PUT /api/v1/config`; `input` follows the routed flow) |
 | `SCOPES_OUTPUT_KEY`, `SCOPES_BG_ALPHA` | `false`, 0 | `true`: `video/v210a`, the scope over a picture in a multiviewer (key: background `SCOPES_BG_ALPHA`, trace at its intensity, graticule at its level, texts opaque); the key live with a new output flow id, `SCOPES_BG_ALPHA` live |
@@ -76,14 +78,14 @@ With libmxl (and `-DSCOPES_WITH_NMOS=ON -DNMOS_CPP_DIR=...`) the build adds `mxl
 
 ## Lab run
 
-The image `ghcr.io/leeo86/mxl-scopes` (`1.3.0`; `nightly-dev` from `main`) needs no GPU (NVENC is used for the preview when a GPU with it is passed in):
+The image `ghcr.io/leeo86/mxl-scopes` (`1.4.0`; `nightly-dev` from `main`) needs no GPU (NVENC is used for the preview when a GPU with it is passed in):
 
 ```sh
 docker run --rm --name scopes --network host --cpuset-cpus 25 \
   -v /Volumes/mxl:/Volumes/mxl -v scopes-config:/config \
   -e NMOS_REGISTRY_ADDRESS=<registry ip> -e NMOS_HOST_ADDRESS=<host ip> \
   -e NMOS_SEED=lab-scopes-1 -e MXL_CLEANUP_ON_EXIT=true \
-  ghcr.io/leeo86/mxl-scopes:1.3.0
+  ghcr.io/leeo86/mxl-scopes:1.4.0
 ```
 
 Route the receiver "Scopes In Video" over IS-05, open `http://<host>:8170/`, and route the sender "Scopes Out Video" to a multiviewer tile. Without a controller, `mxl-scopes-writer --domain DIR --flow UUID --pattern bars75` (or `scene`, a colour picture) in the same image writes a test flow, and a `routes.json` in `/config` routes it at start.

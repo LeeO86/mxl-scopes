@@ -119,6 +119,44 @@ static inline int analyseGroupRgb(AnalysePlan const& plan, std::uint8_t const* r
     return out;
 }
 
+// The reference step of `Yrgb` (1.4): Y′ into plane 0 and R′, G′, B′ (as analyseGroupRgb) into
+// planes 1, 2, 3 for every taken luma sample. Every SIMD level takes this step (the increments
+// dominate). Returns the pixels out of gamut (§4.7).
+template <class C>
+static inline int analyseGroupYrgb(AnalysePlan const& plan, std::uint8_t const* row, int g, C* counts, C* scratch)
+{
+    std::uint32_t w[4];
+    groupWords(row + 16 * static_cast<std::size_t>(g), w);
+    auto const f = [&](int word, int shift) { return static_cast<int>((w[word] >> shift) & 0x3ffu); };
+    int const y[6] = {f(0, 10), f(1, 0), f(1, 20), f(2, 10), f(3, 0), f(3, 20)};
+    int const cb[3] = {f(0, 0), f(1, 10), f(2, 20)};
+    int const cr[3] = {f(0, 20), f(2, 0), f(3, 10)};
+    auto const clamp10 = [](int v) { return static_cast<std::size_t>(v < 0 ? 0 : v > 1023 ? 1023 : v); };
+    auto const outside = [](int v) { return v < kGamutLow || v > kGamutHigh; };
+    int out = 0;
+    int const x0 = 6 * g;
+    for (int i = 0; i < 6; i += plan.pixelStep)
+    {
+        int const x = x0 + i;
+        if (x >= plan.width)
+        {
+            break;
+        }
+        int r = 0;
+        int gg = 0;
+        int b = 0;
+        rgbOfYcbcr(y[i], cb[i / 2], cr[i / 2], r, gg, b);
+        out += outside(r) || outside(gg) || outside(b) ? 1 : 0;
+        auto const column = plan.columnOf[static_cast<std::size_t>(x)];
+        auto* target = plan.twoSubs && (i & 1) != 0 ? scratch : counts;
+        ++target[plan.rowOffset[static_cast<std::size_t>(y[i])] + column];
+        ++target[plan.planeCells + plan.rowOffset[clamp10(r)] + column];
+        ++target[2 * plan.planeCells + plan.rowOffset[clamp10(gg)] + column];
+        ++target[3 * plan.planeCells + plan.rowOffset[clamp10(b)] + column];
+    }
+    return out;
+}
+
 // The reference step of `Luma` with the picture colour (§4.4): as analyseGroup, and each taken
 // luma sample adds its co-sited pair (k = i / 2) to the Cb and Cr sums of its cell's word.
 template <class C>
@@ -190,6 +228,8 @@ static inline int analyseGroupAny(AnalysePlan const& plan, std::uint8_t const* r
         return 0;
     case ScopeKind::Rgb:
         return analyseGroupRgb(plan, row, g, counts, scratch);
+    case ScopeKind::Yrgb:
+        return analyseGroupYrgb(plan, row, g, counts, scratch);
     case ScopeKind::Vector:
         analyseGroupVector(plan, row, g, counts, sums);
         return 0;

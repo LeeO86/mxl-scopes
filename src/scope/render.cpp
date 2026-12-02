@@ -1,6 +1,7 @@
 #include "scope/render.hpp"
 
 #include "media/patterns.hpp"
+#include "scope/trace_steps.hpp"
 
 #ifdef SCOPES_WITH_BLEND2D
 #include <blend2d/blend2d.h>
@@ -25,17 +26,6 @@ namespace
 int even(int value)
 {
     return value & ~1;
-}
-
-// Rounded (d × i) / 1023 for a signed difference d; the same on every backend.
-int scale1023(int d, int i)
-{
-    return d >= 0 ? (d * i + 511) / 1023 : -((-d * i + 511) / 1023);
-}
-
-std::uint16_t blend(int under, int over, int alpha)
-{
-    return static_cast<std::uint16_t>((under * (1023 - alpha) + over * alpha + 511) / 1023);
 }
 
 Ycbcr10 traceColor(std::string const& name)
@@ -179,6 +169,10 @@ ModeLook modeLook(DisplaySettings const& settings)
     {
         return {{0, 1, 2}, {false, false, false}, {"R", "G", "B"}, {red, green, blue}, false};
     }
+    if (settings.mode == "yrgb-parade")
+    {
+        return {{0, 1, 2, 3}, {false, false, false, false}, {"Y", "R", "G", "B"}, {white, red, green, blue}, false};
+    }
     if (settings.mode == "rgb-overlay")
     {
         // Pure primaries: a neutral trace (R′ = G′ = B′) is white.
@@ -210,8 +204,9 @@ Ycbcr10 hueColour(double pb, double pr)
 
 // The vectorscope graticule (§5.3) into plan.plotGraticule, behind the trace: the hue ring at the
 // edge, rings every 10 % of 350 mV of chroma, the Cb and Cr axes, a vector towards each colour,
-// the skin-tone line, the 75 % and 100 % target boxes and the colour names; the zoom ("2×") right
-// of the plot. Drawn on a grid of the plot first, the brightest element wins a pixel.
+// the skin-tone line and the colour names; the 75 % and 100 % target boxes and the centre box
+// over the trace (1.4); the zoom ("2×") right of the plot. Drawn on a grid of the plot first, the
+// brightest element wins a pixel. Also the trace's clip at the inner edge of the hue ring.
 void vectorGraticule(RenderPlan& plan, DisplaySettings const& settings, int lineLuma)
 {
     auto const& layout = plan.layout;
@@ -252,24 +247,59 @@ void vectorGraticule(RenderPlan& plan, DisplaySettings const& settings, int line
     double const outer = side / 2.0 - 0.5;
     double const ringWidth = 2.0 * s * width;
     double const inner = outer - ringWidth;
+    // The trace ends at the hue ring (1.4): per plot row, the pixels whose centre lies inside it.
+    plan.clipBegin.assign(static_cast<std::size_t>(layout.plotH), 0);
+    plan.clipEnd.assign(static_cast<std::size_t>(layout.plotH), 0);
+    for (int y = 0; y < layout.plotH; ++y)
+    {
+        double const dy = cy - (y + 0.5);
+        double const half = inner * inner - dy * dy;
+        if (half > 0)
+        {
+            double const h = std::sqrt(half);
+            // x inside when |x + 0.5 − cx| < h.
+            int const first = std::max(0, static_cast<int>(std::floor(cx - h - 0.5)) + 1);
+            int const last = std::min(side, static_cast<int>(std::ceil(cx + h - 0.5)));
+            if (last > first)
+            {
+                plan.clipBegin[static_cast<std::size_t>(y)] = static_cast<std::uint16_t>(first);
+                plan.clipEnd[static_cast<std::size_t>(y)] = static_cast<std::uint16_t>(last);
+            }
+        }
+    }
     struct Cell
     {
         std::uint16_t alpha = 0;
         std::uint16_t y = 0;
         std::uint16_t cb = 512;
         std::uint16_t cr = 512;
+        bool over = false;
     };
     std::vector<Cell> grid(static_cast<std::size_t>(side) * static_cast<std::size_t>(side));
     auto const alphaOf = [&](double strength) { return static_cast<std::uint16_t>(std::lround(1023.0 * strength * level / 100.0)); };
-    auto const put = [&](int x, int y, std::uint16_t alpha, int luma, int cb = 512, int cr = 512) {
+    auto const put = [&](int x, int y, std::uint16_t alpha, int luma, int cb = 512, int cr = 512, bool over = false) {
         if (x < 0 || y < 0 || x >= side || y >= side)
         {
             return;
         }
         auto& cell = grid[static_cast<std::size_t>(y) * static_cast<std::size_t>(side) + static_cast<std::size_t>(x)];
-        if (alpha > cell.alpha)
+        // A box (over the trace) also wins a pixel of the same brightness.
+        if (alpha > cell.alpha || (over && alpha == cell.alpha))
         {
-            cell = {alpha, static_cast<std::uint16_t>(luma), static_cast<std::uint16_t>(cb), static_cast<std::uint16_t>(cr)};
+            cell = {alpha, static_cast<std::uint16_t>(luma), static_cast<std::uint16_t>(cb), static_cast<std::uint16_t>(cr), over};
+        }
+    };
+    // A box outline: a square of `size` + 1 pixels from (x0, y0), the graticule width, over the trace.
+    auto const square = [&](int x0, int y0, int size, std::uint16_t alpha) {
+        for (int k = 0; k <= size; ++k)
+        {
+            for (int w = 0; w < width; ++w)
+            {
+                put(x0 + k, y0 + w, alpha, lineLuma, 512, 512, true);
+                put(x0 + k, y0 + size - w, alpha, lineLuma, 512, 512, true);
+                put(x0 + w, y0 + k, alpha, lineLuma, 512, 512, true);
+                put(x0 + size - w, y0 + k, alpha, lineLuma, 512, 512, true);
+            }
         }
     };
     // A line of the graticule width from (x0, y0) along the unit vector (dx, dy), `length` pixels.
@@ -330,6 +360,12 @@ void vectorGraticule(RenderPlan& plan, DisplaySettings const& settings, int line
         Target const targets[] = {{"R", 1, 0, 0}, {"Mg", 1, 0, 1}, {"B", 0, 0, 1}, {"Cy", 0, 1, 1}, {"G", 0, 1, 0}, {"Yl", 1, 1, 0}};
         int const box = std::max(3, static_cast<int>(std::lround(side / 100.0)));
         auto const boxAlpha = alphaOf(1.0);
+        // The centre box (1.4): a neutral picture sits in it. It covers the same chroma codes at
+        // every zoom, so it grows with the zoom; at 1× it has the size of the target boxes.
+        {
+            int const half = std::min(box * zoom, static_cast<int>(inner) - 1);
+            square(static_cast<int>(std::floor(cx)) - half, static_cast<int>(std::floor(cy)) - half, 2 * half, boxAlpha);
+        }
         for (auto const& t : targets)
         {
             auto const full = rgbToYcbcr709(t.r, t.g, t.b);
@@ -346,18 +382,7 @@ void vectorGraticule(RenderPlan& plan, DisplaySettings const& settings, int line
                 {
                     continue;
                 }
-                int const x0 = static_cast<int>(std::floor(bx)) - box;
-                int const y0 = static_cast<int>(std::floor(by)) - box;
-                for (int k = 0; k <= 2 * box; ++k)
-                {
-                    for (int w = 0; w < width; ++w)
-                    {
-                        put(x0 + k, y0 + w, boxAlpha, lineLuma);
-                        put(x0 + k, y0 + 2 * box - w, boxAlpha, lineLuma);
-                        put(x0 + w, y0 + k, boxAlpha, lineLuma);
-                        put(x0 + 2 * box - w, y0 + k, boxAlpha, lineLuma);
-                    }
-                }
+                square(static_cast<int>(std::floor(bx)) - box, static_cast<int>(std::floor(by)) - box, 2 * box, boxAlpha);
             }
             // The name just inside the hue ring, on the colour's vector (its box clear of the
             // ring): rasterised, then graticule pixels of its coverage.
@@ -388,7 +413,7 @@ void vectorGraticule(RenderPlan& plan, DisplaySettings const& settings, int line
                 auto const& cell = grid[static_cast<std::size_t>(y) * static_cast<std::size_t>(side) + static_cast<std::size_t>(x)];
                 if (cell.alpha > 0)
                 {
-                    plan.plotGraticule.push_back({static_cast<std::uint16_t>(layout.plotX + x), static_cast<std::uint16_t>(layout.plotY + y), cell.alpha, cell.y, cell.cb, cell.cr});
+                    plan.plotGraticule.push_back({static_cast<std::uint16_t>(layout.plotX + x), static_cast<std::uint16_t>(layout.plotY + y), cell.alpha, cell.y, cell.cb, cell.cr, cell.over});
                 }
             }
         }
@@ -399,22 +424,33 @@ void vectorGraticule(RenderPlan& plan, DisplaySettings const& settings, int line
 #else
     std::string const times = "x";
 #endif
-    drawText(plan.base, layout.plotX + layout.plotW + 3 * s, layout.plotY, s, std::to_string(zoom) + times, 700);
+    // Inside the raster: in the split layout the plot ends close to its right edge.
+    auto const zoomText = std::to_string(zoom) + times;
+    int const zoomX = std::min(layout.plotX + layout.plotW + 3 * s, layout.width - textWidth(zoomText, s) - 2);
+    drawText(plan.base, zoomX, layout.plotY, s, zoomText, 700);
 }
 } // namespace
 
 int panelCount(std::string const& mode)
 {
-    return mode == "ycbcr-parade" || mode == "rgb-parade" ? 3 : 1;
+    return mode == "ycbcr-parade" || mode == "rgb-parade" ? 3 : mode == "yrgb-parade" ? 4 : 1;
 }
 
-Layout makeModeLayout(int width, int height, std::string const& mode)
+int splitBoundary(int width, int ratio)
 {
-    return makeLayout(width, height, panelCount(mode), mode == "vectorscope");
+    return 6 * static_cast<int>(std::lround(width * std::clamp(ratio, 50, 80) / 100.0 / 6.0));
 }
 
-Layout makeLayout(int width, int height, int panels, bool square)
+Layout makeModeLayout(int width, int height, std::string const& mode, int regionX, int regionW)
 {
+    return makeLayout(width, height, panelCount(mode), mode == "vectorscope", regionX, regionW);
+}
+
+Layout makeLayout(int width, int height, int panels, bool square, int regionX, int regionW)
+{
+    // The margins follow the region's width; the raster (and its packed rows) stays `width`.
+    int const x0 = std::clamp(regionW > 0 ? regionX : 0, 0, width);
+    int const w = regionW > 0 ? std::min(regionW, width - x0) : width;
     Layout layout;
     layout.width = width;
     layout.height = height;
@@ -424,10 +460,10 @@ Layout makeLayout(int width, int height, int panels, bool square)
     int const bottom = std::max(static_cast<int>(std::lround(height * 0.04)), text / 2 + 2);
     // The plot starts and ends on v210 group boundaries (6 pixels), so the renderer packs whole
     // groups of the plot and keeps the still picture's bytes where a group has no trace.
-    layout.plotX = 6 * static_cast<int>(std::lround(width * 0.08 / 6.0));
-    int const right = even(std::max(2, static_cast<int>(std::lround(width * 0.02))));
+    layout.plotX = x0 + 6 * static_cast<int>(std::lround(w * 0.08 / 6.0));
+    int const right = even(std::max(2, static_cast<int>(std::lround(w * 0.02))));
     layout.plotY = top;
-    layout.plotW = ((width - layout.plotX - right) / 6) * 6;
+    layout.plotW = ((x0 + w - layout.plotX - right) / 6) * 6;
     layout.plotH = height - top - bottom;
     layout.captionX = layout.plotX;
     if (square)
@@ -435,24 +471,26 @@ Layout makeLayout(int width, int height, int panels, bool square)
         // §5.3: the largest square of whole v210 groups that fits, in the middle of the raster.
         int const side = std::max(6, (std::min(layout.plotH, layout.plotW) / 6) * 6);
         layout.square = true;
-        layout.plotX = 6 * ((width - side) / 12);
+        layout.plotX = x0 + 6 * ((w - side) / 12);
         layout.plotY = top + (layout.plotH - side) / 2;
         layout.plotW = side;
         layout.plotH = side;
     }
     layout.panelX[0] = layout.plotX;
     layout.panelW = layout.plotW;
-    if (panels == 3)
+    if (panels > 1)
     {
-        // Three equal panels, 4 % gaps (the YCbCr parade's chroma labels sit in them).
-        int const gap = std::max(6, 6 * static_cast<int>(std::lround(width * 0.04 / 6.0)));
-        layout.panels = 3;
-        layout.panelW = std::max(6, ((layout.plotW - 2 * gap) / 3 / 6) * 6);
-        for (int k = 0; k < 3; ++k)
+        // Equal panels, 4 % gaps (the YCbCr parade's chroma labels sit in them; 3 % between the
+        // four panels of the yRGB parade).
+        panels = std::min(panels, kMaxPlanes);
+        int const gap = std::max(6, 6 * static_cast<int>(std::lround(w * (panels == 4 ? 0.03 : 0.04) / 6.0)));
+        layout.panels = panels;
+        layout.panelW = std::max(6, ((layout.plotW - (panels - 1) * gap) / panels / 6) * 6);
+        for (int k = 0; k < panels; ++k)
         {
             layout.panelX[static_cast<std::size_t>(k)] = layout.plotX + k * (layout.panelW + gap);
         }
-        layout.plotW = 3 * layout.panelW + 2 * gap;
+        layout.plotW = panels * layout.panelW + (panels - 1) * gap;
     }
     return layout;
 }
@@ -534,11 +572,14 @@ void setIntensity(RenderPlan& plan, DisplaySettings const& settings, PlaneCounts
 {
     // §4.4: c_ref is the count of a cell that holds all samples of its column (a flat field).
     int const columns = plan.columns;
-    for (int p = 0; p < 3; ++p)
+    for (int p = 0; p < kMaxPlanes; ++p)
     {
         auto const i = static_cast<std::size_t>(p);
-        double const cRef = columns > 0 && counts.samples[i] > 0 ? static_cast<double>(counts.samples[i]) / columns : 1.0;
-        plan.planeIntensity[i] = intensityTable(settings, cRef, counts.maxCount[i]);
+        // In display units (RenderPlan::unitScale): c_ref and the largest count scale with them,
+        // so the brightness of a count is the same.
+        double const cRef = (columns > 0 && counts.samples[i] > 0 ? static_cast<double>(counts.samples[i]) / columns : 1.0) * plan.unitScale;
+        plan.planeIntensity[i] = intensityTable(settings, cRef,
+            static_cast<std::uint32_t>(std::min<std::uint64_t>(0xffffffffull, static_cast<std::uint64_t>(counts.maxCount[i]) * static_cast<std::uint64_t>(plan.unitScale))));
         plan.planeMax[i] = static_cast<std::uint32_t>(plan.planeIntensity[i].size() - 1);
     }
     plan.intensity = plan.planeIntensity[0];
@@ -582,6 +623,29 @@ RenderPlan makeRenderPlan(Layout const& layout, DisplaySettings const& settings,
     plan.columns = columns;
     plan.bins = histogramBins(layout);
     plan.planes = planesOf(scopeKindOf(settings.mode));
+    // §4.4: 8-bit content uses every 4th code, 4 × bins / 1024 rows apart; close the gaps up to
+    // that (3 empty rows at 1080 lines, 1 at 540, none below 256 bins). Not in the vectorscope:
+    // its cells are chroma pairs, a gap there is a gap.
+    plan.bridgeGap = scopeKindOf(settings.mode) == ScopeKind::Vector ? 0 : std::clamp((4 * plan.bins + 1023) / 1024 - 1, 0, 3);
+    plan.unitScale = scopeKindOf(settings.mode) == ScopeKind::Vector ? 1 : 4;
+    // The 8-bit steps (§4.4): per bin its codes (code × bins >> 10 = bin) and their steps.
+    plan.stepFirst.assign(static_cast<std::size_t>(plan.bins), -1);
+    plan.stepLast.assign(static_cast<std::size_t>(plan.bins), -1);
+    plan.stepBin.assign(static_cast<std::size_t>(plan.bins), 0);
+    for (int code = 0; code < 1024; ++code)
+    {
+        auto const b = static_cast<std::size_t>((code * plan.bins) >> 10);
+        auto const step = static_cast<std::int32_t>(((code & ~3) * plan.bins) >> 10);
+        if (plan.stepFirst[b] < 0)
+        {
+            plan.stepFirst[b] = step;
+        }
+        else
+        {
+            plan.stepLast[b] = step;
+        }
+        plan.stepBin[b] = static_cast<std::uint8_t>(plan.stepBin[b] | ((code & 3) == 0 ? 1 : 0));
+    }
     auto const look = modeLook(settings);
     plan.overlay = look.overlay;
     for (std::size_t c = 0; c < 3; ++c)
@@ -619,6 +683,14 @@ RenderPlan makeRenderPlan(Layout const& layout, DisplaySettings const& settings,
     }
     plan.vector = settings.mode == "vectorscope";
     plan.zoom = plan.vector ? std::max(1, settings.vectorZoom) : 1;
+    if (plan.vector)
+    {
+        // §5.3 (1.4): at a zoom one chroma code spans zoom × N / 1200 cells; the cells between
+        // neighbouring codes are closed along both axes (a dot lattice otherwise).
+        int const gap = std::clamp((plan.zoom * plan.columns + kVectorCodes - 1) / kVectorCodes - 1, 0, 3);
+        plan.bridgeGap = gap;
+        plan.bridgeGapH = gap;
+    }
     plan.picture = settings.traceColor == "picture" && (plan.vector || settings.mode == "luma");
     if (plan.picture)
     {
@@ -776,29 +848,6 @@ RenderPlan makeRenderPlan(Layout const& layout, DisplaySettings const& settings,
     return plan;
 }
 
-namespace
-{
-// The graticule pixels of one plot row over the row's samples (x relative to the row start).
-void blendGraticuleRow(RenderPlan const& plan, int r, std::uint16_t* ys, std::uint16_t* cbs, std::uint16_t* crs, std::uint16_t* as)
-{
-    auto const begin = plan.graticuleStart[static_cast<std::size_t>(r)];
-    auto const end = plan.graticuleStart[static_cast<std::size_t>(r) + 1];
-    for (auto i = begin; i < end; ++i)
-    {
-        auto const& g = plan.plotGraticule[i];
-        ys[g.x] = blend(ys[g.x], g.luma, g.alpha);
-        if (as != nullptr)
-        {
-            as[g.x] = std::max(as[g.x], g.alpha);
-        }
-        if ((g.x & 1) == 0)
-        {
-            cbs[g.x / 2] = blend(cbs[g.x / 2], g.cb, g.alpha);
-            crs[g.x / 2] = blend(crs[g.x / 2], g.cr, g.alpha);
-        }
-    }
-}
-} // namespace
 
 void renderEmptyPlot(RenderPlan const& plan, Frame422& frame)
 {
@@ -826,482 +875,110 @@ void renderEmptyPlot(RenderPlan const& plan, Frame422& frame)
     }
 }
 
-namespace
+
+void fitDisplay(Histogram const& hist, DisplayCells& display, bool afterglow)
 {
-inline void put32(std::uint8_t* dst, std::uint32_t word)
-{
-    if constexpr (std::endian::native == std::endian::little)
+    auto const cells = hist.cells();
+    if (hist.wide)
     {
-        std::memcpy(dst, &word, sizeof(word));
+        display.cells16.clear();
+        display.cells32.resize(cells);
     }
     else
     {
-        for (int i = 0; i < 4; ++i)
-        {
-            dst[i] = static_cast<std::uint8_t>((word >> (8 * i)) & 0xff);
-        }
+        display.cells32.clear();
+        display.cells16.resize(cells);
     }
-}
-
-inline std::uint32_t word3(std::uint32_t a, std::uint32_t b, std::uint32_t c)
-{
-    return a | (b << 10) | (c << 20);
-}
-} // namespace
-
-namespace
-{
-// The picture colours of one panel row (§4.4), for the pixel pairs of its groups with a trace, in
-// order; 4:2:2 has one chroma per pair, so a pair's colour is its two cells' sums over their
-// counts. Its luma is lifted to kPictureLumaFloor (adding grey keeps the hue), then the colour is
-// brightened to the brightest of its hue and saturation (the largest R′G′B′ component at 100 %)
-// and scaled by the intensity of each pixel like the other trace colours (the pair's chroma by
-// their mean); an empty cell (intensity 0) comes out as background. Single-precision IEEE maths
-// in baseline code (no FMA, no fast-math), so every engine path draws the same bytes. The pairs
-// of the whole row go through one loop without branches or tables, which the compiler
-// vectorises: per group their dependency chains (two divisions) would not overlap.
-struct PictureRow
-{
-    // Per pair: its sum word's two cells' counts (at least 1) and sums (each below 2^31,
-    // AnalysePlan::sumShift), both pixels' intensities;
-    // the vectorscope's Cb of both pixels (summed). Out: both pixels' Y′ − 64 and the chroma.
-    std::vector<std::int32_t> count, lo, hi, level0, level1, cbOf;
-    std::vector<std::int32_t> y0, y1, cb, cr;
-    int pairs = 0;
-    void size(int n)
+    if (hist.wide)
     {
-        for (auto* v : {&count, &lo, &hi, &level0, &level1, &cbOf, &y0, &y1, &cb, &cr})
-        {
-            v->resize(static_cast<std::size_t>(n));
-        }
-    }
-};
-
-// The colour loop over `pairs` pairs (see PictureRow). Free of the plan and with restrict
-// buffers, so the compiler vectorises it.
-template <bool VECTOR>
-void pairColours(float step, float bias, float rowY, float rowCr, std::int32_t const* __restrict count, std::int32_t const* __restrict loSum,
-    std::int32_t const* __restrict hiSum, std::int32_t const* __restrict level0,
-    std::int32_t const* __restrict level1, std::int32_t const* __restrict cbOf, std::int32_t* __restrict outY0, std::int32_t* __restrict outY1,
-    std::int32_t* __restrict outCb, std::int32_t* __restrict outCr, int pairs)
-{
-    for (int k = 0; k < pairs; ++k)
-    {
-        float const scale = step / static_cast<float>(count[k]);
-        float const lo = static_cast<float>(loSum[k]);
-        // In codes: Y′ − 64 of 876, chroma of 896 (the BT.709 matrix scaled by 876 / 896).
-        // Truncation is the floor here: every value is positive.
-        float yy = rowY;
-        float pb = 0.5f * static_cast<float>(cbOf[k]);
-        float pr = rowCr;
-        if constexpr (VECTOR)
-        {
-            // Clamped as an integer: a float min and max keep the loop from being vectorised.
-            yy = static_cast<float>(std::clamp(static_cast<std::int32_t>(lo * scale + bias), kPictureLumaFloor, 940) - 64);
-        }
-        else
-        {
-            float const hi = static_cast<float>(hiSum[k]);
-            pb = static_cast<float>(static_cast<std::int32_t>(lo * scale + bias) - 512);
-            pr = static_cast<float>(static_cast<std::int32_t>(hi * scale + bias) - 512);
-        }
-        // The largest of R′, G′, B′ (BT.709); at least yy, as Y′ is their weighted mean.
-        float const top = yy + std::max(std::max(1.5397f * pr, -0.183143f * pb - 0.457675f * pr), 1.81418f * pb);
-        float const unit = (876.0f / 1023.0f) / top;
-        float const w0 = static_cast<float>(level0[k]) * unit;
-        float const w1 = static_cast<float>(level1[k]) * unit;
-        float const pair = 0.5f * (w0 + w1);
-        // Rounded to the nearest code (halves up): every value is above −1024.
-        outY0[k] = static_cast<std::int32_t>(yy * w0 + 1024.5f) - 1024;
-        outY1[k] = static_cast<std::int32_t>(yy * w1 + 1024.5f) - 1024;
-        outCb[k] = static_cast<std::int32_t>(pb * pair + 1024.5f) - 1024;
-        outCr[k] = static_cast<std::int32_t>(pr * pair + 1024.5f) - 1024;
-    }
-}
-
-template <bool VECTOR>
-void pictureColours(RenderPlan const& plan, int r, PictureRow& p)
-{
-    // The mean code of a sum: sums of code >> sumShift, so × 2^sumShift and half a step back.
-    float const step = static_cast<float>(1 << plan.sumShift);
-    float const bias = (step - 1.0f) / 2.0f + 0.5f;
-    float const rowY = VECTOR ? 0.0f : static_cast<float>(std::clamp<int>(plan.pictureY[static_cast<std::size_t>(r)], kPictureLumaFloor, 940) - 64);
-    float const rowCr = VECTOR ? static_cast<float>(plan.pictureCr[static_cast<std::size_t>(r)]) : 0.0f;
-    pairColours<VECTOR>(step, bias, rowY, rowCr, p.count.data(), p.lo.data(), p.hi.data(), p.level0.data(), p.level1.data(),
-        p.cbOf.data(), p.y0.data(), p.y1.data(), p.cb.data(), p.cr.data(), p.pairs);
-}
-
-// Gathers the pairs of the row's groups with a trace (the groups panelRow draws, in its order)
-// and computes their colours. `cells` are the row's cells per pixel, `raw` the bin's histogram
-// row, `sumLine` its sum words (AnalysePlan::sums); a pair takes the word of its first pixel's
-// column and that word's counts (the luma waveform's two cells, the vectorscope's one). With `clearSums` the
-// words of those groups are cleared here (each pixel its own column, the row the bin's only one).
-template <class C>
-void pictureRow(RenderPlan const& plan, PanelPlan const& panel, C const* cells, C const* raw, std::uint64_t* sumLine, int r, bool clearSums, PictureRow& p)
-{
-    int const groups = plan.layout.panelW / 6;
-    auto const& intensity = plan.planeIntensity[static_cast<std::size_t>(panel.plane)];
-    auto const top = plan.planeMax[static_cast<std::size_t>(panel.plane)];
-    p.size(3 * groups + 8);
-    p.pairs = 0;
-    for (int g = 0; g < groups; ++g)
-    {
-        std::uint32_t any = 0;
-        for (int i = 0; i < 6; ++i)
-        {
-            any |= cells[6 * g + i];
-        }
-        if (any == 0)
-        {
-            continue;
-        }
-        for (int k = 0; k < 3; ++k)
-        {
-            int const a = 6 * g + 2 * k;
-            int const column = plan.identityColumns ? a : static_cast<int>(plan.columnOf[static_cast<std::size_t>(a)]);
-            // The vectorscope: the cell's own word (both pixels show it); luma: the word of two.
-            int const j = plan.vector ? column : column / 2;
-            auto const word = sumLine[j];
-            int const cells2 = plan.vector ? static_cast<int>(raw[j]) : static_cast<int>(raw[2 * j]) + (2 * j + 1 < plan.columns ? static_cast<int>(raw[2 * j + 1]) : 0);
-            auto const n = static_cast<std::size_t>(p.pairs++);
-            // At least 1 here: with max(1, ·) in the loop the compiler branches around the division.
-            p.count[n] = std::max(1, cells2);
-            p.lo[n] = static_cast<std::int32_t>(word & 0x7fffffffu);
-            p.hi[n] = static_cast<std::int32_t>((word >> 32) & 0x7fffffffu);
-            p.level0[n] = intensity[std::min<std::uint32_t>(cells[a], top)];
-            p.level1[n] = intensity[std::min<std::uint32_t>(cells[a + 1], top)];
-            p.cbOf[n] = plan.vector ? plan.pictureCb[static_cast<std::size_t>(a)] + plan.pictureCb[static_cast<std::size_t>(a + 1)] : 0;
-        }
-        if (clearSums)
-        {
-            std::memset(sumLine + 3 * g, 0, 3 * sizeof(std::uint64_t));
-        }
-    }
-    if (plan.vector)
-    {
-        pictureColours<true>(plan, r, p);
+        display.source16.clear();
+        display.source32.resize(cells);
     }
     else
     {
-        pictureColours<false>(plan, r, p);
+        display.source32.clear();
+        display.source16.resize(cells);
+    }
+    if (!afterglow)
+    {
+        display.glow.clear();
+    }
+    else if (display.glow.size() != cells)
+    {
+        display.glow.assign(cells, 0);
     }
 }
 
-// The cells of one panel row -> its trace groups (graticule behind the trace). Groups without
-// counts keep the still picture's bytes. `lines` holds the plane rows of the panel: one, or
-// three for the overlay. PICTURE: the picture colour (pictureRow with `sumLine`, `r`,
-// `clearSums` and the `picture` buffers). Returns true when the row got a trace group.
-template <bool OVERLAY, class C, bool PICTURE = false>
-bool panelRow(RenderPlan const& plan, PanelPlan const& panel, C const* const* lines, std::uint32_t& gi, std::uint32_t gend, std::size_t rowOffset,
-    std::vector<TraceGroup>& trace, std::uint64_t* sumLine = nullptr, int r = 0, bool clearSums = false, PictureRow* picture = nullptr, C const* raw = nullptr)
+void markEightBit(RenderPlan const& plan, Histogram const& hist, DisplayCells& display)
 {
-    std::size_t pair = 0;
-    if constexpr (PICTURE)
+    display.eightBit.fill(false);
+    auto const columns = static_cast<std::size_t>(plan.columns);
+    auto const planeCells = columns * static_cast<std::size_t>(plan.bins);
+    if (plan.vector || hist.cells() != planeCells * static_cast<std::size_t>(plan.planes) || hist.columns != plan.columns || hist.bins != plan.bins)
     {
-        pictureRow(plan, panel, lines[0], raw, sumLine, r, clearSums, *picture);
+        return;
     }
-    auto const& layout = plan.layout;
-    int const groups = layout.panelW / 6;
-    auto const traceBefore = trace.size();
-    bool lastEmpty = true;
-    auto const& colour = plan.colours[static_cast<std::size_t>(panel.colour)];
-    // The cells of eight groups (48) of every plane of the panel are zero.
-    auto const eightEmpty = [&](int g) {
-        std::uint64_t any = 0;
-        for (int p = 0; p < (OVERLAY ? 3 : 1); ++p)
+    auto const mark = [&]<class C>(C const* raw) {
+        for (int p = 0; p < plan.planes; ++p)
         {
-            std::uint64_t words[6 * sizeof(C)];
-            std::memcpy(words, lines[p] + 6 * g, sizeof(words));
-            for (auto const word : words)
+            std::uint64_t onStep = 0;
+            std::uint64_t offStep = 0;
+            int steps = 0;
+            for (int b = 0; b < plan.bins; ++b)
             {
-                any |= word;
+                C const* row = raw + static_cast<std::size_t>(p) * planeCells + static_cast<std::size_t>(b) * columns;
+                std::uint64_t sum = 0;
+                for (std::size_t c = 0; c < columns; c += 4)
+                {
+                    sum += row[c];
+                }
+                if (plan.stepBin[static_cast<std::size_t>(b)] != 0)
+                {
+                    onStep += sum;
+                    steps += sum > 0 ? 1 : 0;
+                }
+                else
+                {
+                    offStep += sum;
+                }
             }
-        }
-        return any == 0;
-    };
-    // The six cells of group g of plane p are zero.
-    auto const groupEmpty = [&](int p, int g) {
-        if constexpr (sizeof(C) == 2)
-        {
-            std::uint64_t head = 0;
-            std::uint32_t tail = 0;
-            std::memcpy(&head, lines[p] + 6 * g, sizeof(head));
-            std::memcpy(&tail, lines[p] + 6 * g + 4, sizeof(tail));
-            return (head | tail) == 0;
-        }
-        else
-        {
-            std::uint64_t words[3];
-            std::memcpy(words, lines[p] + 6 * g, sizeof(words));
-            return (words[0] | words[1] | words[2]) == 0;
+            display.eightBit[static_cast<std::size_t>(p)] = steps >= 16 && offStep * 50 <= onStep + offStep;
         }
     };
-    for (int g = 0; g < groups; ++g)
+    if (hist.wide)
     {
-        // In an empty stretch, skip eight empty groups (48 cells, 96 bytes) at a time; inside
-        // a trace (a noisy picture) the check would only cost.
-        while (lastEmpty && g + 8 <= groups && eightEmpty(g))
-        {
-            g += 8;
-            while (gi < gend && plan.plotGraticule[gi].x < panel.x + 6 * g)
-            {
-                ++gi;
-            }
-        }
-        if (g >= groups)
-        {
-            break;
-        }
-        int const x0 = panel.x + 6 * g;
-        if constexpr (OVERLAY)
-        {
-            lastEmpty = groupEmpty(0, g) && groupEmpty(1, g) && groupEmpty(2, g);
-        }
-        else
-        {
-            lastEmpty = groupEmpty(0, g);
-        }
-        if (lastEmpty)
-        {
-            // No trace: the still bytes are right, graticule included.
-            while (gi < gend && plan.plotGraticule[gi].x < x0 + 6)
-            {
-                ++gi;
-            }
-            continue;
-        }
-        std::uint16_t y[6];
-        std::uint16_t cb[3];
-        std::uint16_t cr[3];
-        // Trace intensity per pixel (the brightest plane of the overlay): the trace's opacity
-        // over the graticule behind it.
-        std::uint16_t level[6] = {};
-        for (int i = 0; i < 6; ++i)
-        {
-            for (int p = 0; p < (OVERLAY ? 3 : 1); ++p)
-            {
-                auto const plane = static_cast<std::size_t>(OVERLAY ? p : panel.plane);
-                level[i] = std::max(level[i], plan.planeIntensity[plane][std::min<std::uint32_t>(lines[p][6 * g + i], plan.planeMax[plane])]);
-            }
-        }
-        // The key (§7): max(background alpha, trace intensity), the graticule's alpha under it.
-        std::uint16_t a[6] = {};
-        if (plan.key)
-        {
-            for (int i = 0; i < 6; ++i)
-            {
-                a[i] = std::max(plan.bgAlpha, level[i]);
-            }
-        }
-        if constexpr (OVERLAY)
-        {
-            // Sums of the three planes' contributions (× 64) per pixel; chroma from the pair.
-            std::int32_t ys[6];
-            std::int32_t cbs[6];
-            std::int32_t crs[6];
-            for (int i = 0; i < 6; ++i)
-            {
-                auto const& r = plan.overlayColour[0][std::min<std::uint32_t>(lines[0][6 * g + i], plan.planeMax[0])];
-                auto const& gg = plan.overlayColour[1][std::min<std::uint32_t>(lines[1][6 * g + i], plan.planeMax[1])];
-                auto const& b = plan.overlayColour[2][std::min<std::uint32_t>(lines[2][6 * g + i], plan.planeMax[2])];
-                ys[i] = r.y + gg.y + b.y;
-                cbs[i] = r.cb + gg.cb + b.cb;
-                crs[i] = r.cr + gg.cr + b.cr;
-            }
-            for (int i = 0; i < 6; ++i)
-            {
-                y[i] = static_cast<std::uint16_t>(std::clamp(kBackgroundY + ((ys[i] + 32) >> 6), 4, 1019));
-            }
-            for (int k = 0; k < 3; ++k)
-            {
-                cb[k] = static_cast<std::uint16_t>(std::clamp(kBackgroundC + ((cbs[2 * k] + cbs[2 * k + 1] + 64) >> 7), 4, 1019));
-                cr[k] = static_cast<std::uint16_t>(std::clamp(kBackgroundC + ((crs[2 * k] + crs[2 * k + 1] + 64) >> 7), 4, 1019));
-            }
-        }
-        else if constexpr (PICTURE)
-        {
-            // The next three pairs of the row's colours (pictureRow, the same groups in order).
-            for (int k = 0; k < 3; ++k, ++pair)
-            {
-                y[2 * k] = static_cast<std::uint16_t>(kBackgroundY + picture->y0[pair]);
-                y[2 * k + 1] = static_cast<std::uint16_t>(kBackgroundY + picture->y1[pair]);
-                cb[k] = static_cast<std::uint16_t>(std::clamp(kBackgroundC + picture->cb[pair], 4, 1019));
-                cr[k] = static_cast<std::uint16_t>(std::clamp(kBackgroundC + picture->cr[pair], 4, 1019));
-            }
-        }
-        else
-        {
-            for (int p = 0; p < 6; p += 2)
-            {
-                // intensity[0] is 0: no branch on empty cells.
-                int const i0 = level[p];
-                int const i1 = level[p + 1];
-                y[p] = colour.y[static_cast<std::size_t>(i0)];
-                y[p + 1] = colour.y[static_cast<std::size_t>(i1)];
-                auto const mean = static_cast<std::size_t>((i0 + i1 + 1) >> 1);
-                cb[p / 2] = colour.cb[mean];
-                cr[p / 2] = colour.cr[mean];
-            }
-        }
-        // The graticule behind the trace: the trace covers it by its intensity, so a trace on a
-        // line (a black picture on the 0 % line) stays visible. The graticule is neutral like
-        // the background (only the luma changes), except the vectorscope's hue ring, whose
-        // chroma the pixel pair's trace covers by its mean intensity.
-        for (; gi < gend && plan.plotGraticule[gi].x < x0 + 6; ++gi)
-        {
-            auto const& gp = plan.plotGraticule[gi];
-            int const at = gp.x - x0;
-            int const under = blend(kBackgroundY, gp.luma, gp.alpha) - kBackgroundY;
-            y[at] = static_cast<std::uint16_t>(std::clamp(y[at] + scale1023(under, 1023 - level[at]), 4, 1019));
-            a[at] = std::max(a[at], gp.alpha);
-            if ((at & 1) == 0 && (gp.cb != kBackgroundC || gp.cr != kBackgroundC))
-            {
-                int const cover = 1023 - ((level[at] + level[at + 1] + 1) >> 1);
-                int const k = at / 2;
-                cb[k] = static_cast<std::uint16_t>(std::clamp(cb[k] + scale1023(blend(kBackgroundC, gp.cb, gp.alpha) - kBackgroundC, cover), 4, 1019));
-                cr[k] = static_cast<std::uint16_t>(std::clamp(cr[k] + scale1023(blend(kBackgroundC, gp.cr, gp.alpha) - kBackgroundC, cover), 4, 1019));
-            }
-        }
-        TraceGroup group;
-        group.offset = static_cast<std::uint32_t>(rowOffset + 16 * static_cast<std::size_t>(x0 / 6));
-        put32(group.bytes, word3(cb[0], y[0], cr[0]));
-        put32(group.bytes + 4, word3(y[1], cb[1], y[2]));
-        put32(group.bytes + 8, word3(cr[1], y[3], cb[2]));
-        put32(group.bytes + 12, word3(y[4], cr[2], y[5]));
-        if (plan.key)
-        {
-            auto const row = rowOffset / v210RowBytes(layout.width);
-            group.keyOffset = static_cast<std::uint32_t>(plan.fillBytes + row * alphaRowBytes(layout.width) + 4 * static_cast<std::size_t>(x0 / 3));
-            put32(group.key, word3(a[0], a[1], a[2]));
-            put32(group.key + 4, word3(a[3], a[4], a[5]));
-        }
-        trace.push_back(group);
+        mark.template operator()<std::uint32_t>(hist.counts32.data());
     }
-    return trace.size() != traceBefore;
-}
-} // namespace
-
-namespace
-{
-// The samples of one histogram row. 16-bit cells add in 32-bit lanes (at most 3840 × 65535 fits),
-// which the compiler vectorises; 32-bit cells in 64 bits.
-template <class C>
-std::uint64_t rowSum(C const* cells, int columns)
-{
-    using Acc = std::conditional_t<sizeof(C) == 2, std::uint32_t, std::uint64_t>;
-    Acc sum = 0;
-    for (int c = 0; c < columns; ++c)
+    else
     {
-        sum += cells[c];
+        mark.template operator()<std::uint16_t>(hist.counts.data());
     }
-    return sum;
 }
 
-template <class C>
-void collectTraceCells(RenderPlan const& plan, Histogram& hist, std::vector<TraceGroup>& trace, int rowBegin, int rowEnd, BinTotals* totals)
+void prepareDisplay(RenderPlan const& plan, Histogram& hist, DisplayCells& display, int col0, int col1, std::uint32_t decay, SimdLevel level)
 {
-    auto const& layout = plan.layout;
     auto const planeCells = static_cast<std::size_t>(plan.columns) * static_cast<std::size_t>(plan.bins);
-    auto const rowBytes = v210RowBytes(layout.width);
-    std::array<std::vector<C>, 3> sampled;
-    if (!plan.identityColumns)
+    if (hist.cells() != planeCells * static_cast<std::size_t>(plan.planes) || hist.columns != plan.columns || hist.bins != plan.bins)
     {
-        for (int p = 0; p < plan.planes; ++p)
-        {
-            sampled[static_cast<std::size_t>(p)].resize(static_cast<std::size_t>(layout.panelW) + 8);
-        }
+        return;
     }
-    // The picture colour's sums: one word per cell, next to the counts of plane 0.
-    bool const pictureColour = plan.picture;
-    PictureRow picture;
-    // Every plot row shows its own bin and column (the usual case up to 1080 lines): a row whose
-    // cells are all zero need not be cleared.
-    bool const inlineClear = plan.identityColumns && plan.bins == layout.plotH;
-    for (int r = rowBegin; r < rowEnd; ++r)
+    col0 = std::clamp(col0, 0, plan.columns);
+    col1 = std::clamp(col1, col0, plan.columns);
+    switch (level)
     {
-        auto const row = static_cast<std::size_t>(layout.plotY + r);
-        auto const bin = plan.binOfRow[static_cast<std::size_t>(r)];
-        C* rows[3] = {nullptr, nullptr, nullptr};
-        C const* lines[3] = {nullptr, nullptr, nullptr};
-        for (int p = 0; p < plan.planes; ++p)
-        {
-            auto const i = static_cast<std::size_t>(p);
-            rows[i] = hist.data<C>() + i * planeCells + static_cast<std::size_t>(bin) * static_cast<std::size_t>(plan.columns);
-            lines[i] = rows[i];
-            if (!plan.identityColumns)
-            {
-                for (int px = 0; px < layout.panelW; ++px)
-                {
-                    sampled[i][static_cast<std::size_t>(px)] = rows[i][plan.columnOf[static_cast<std::size_t>(px)]];
-                }
-                lines[i] = sampled[i].data();
-            }
-        }
-        std::uint64_t* sumRow = pictureColour ? hist.sums.data() + static_cast<std::size_t>(bin) * static_cast<std::size_t>(plan.sumColumns) : nullptr;
-        if (totals != nullptr && (r == 0 || plan.binOfRow[static_cast<std::size_t>(r) - 1] != bin))
-        {
-            // The first plot row of this bin: its samples over all columns (§4.7).
-            for (int p = 0; p < plan.planes; ++p)
-            {
-                totals->plane[static_cast<std::size_t>(p)][bin] = rowSum(rows[static_cast<std::size_t>(p)], plan.columns);
-            }
-        }
-        auto gi = plan.graticuleStart[static_cast<std::size_t>(r)];
-        auto const gend = plan.graticuleStart[static_cast<std::size_t>(r) + 1];
-        bool had[3] = {false, false, false};
-        for (auto const& panel : plan.panels)
-        {
-            while (gi < gend && plan.plotGraticule[gi].x < panel.x)
-            {
-                ++gi;
-            }
-            if (plan.overlay)
-            {
-                if (panelRow<true, C>(plan, panel, lines, gi, gend, rowBytes * row, trace))
-                {
-                    had[0] = had[1] = had[2] = true;
-                }
-            }
-            else if (pictureColour)
-            {
-                had[0] = panelRow<false, C, true>(plan, panel, lines, gi, gend, rowBytes * row, trace, sumRow, r, inlineClear, &picture, rows[0]) || had[0];
-            }
-            else if (panelRow<false, C>(plan, panel, lines + panel.plane, gi, gend, rowBytes * row, trace))
-            {
-                had[panel.plane] = true;
-            }
-        }
-        // Clear the bin once the last plot row that shows it is drawn; a row without a trace has
-        // only zeros and is not written.
-        if (r + 1 == layout.plotH || plan.binOfRow[static_cast<std::size_t>(r) + 1] != bin)
-        {
-            for (int p = 0; p < plan.planes; ++p)
-            {
-                if (!inlineClear || had[p])
-                {
-                    std::memset(rows[p], 0, sizeof(C) * static_cast<std::size_t>(plan.columns));
-                    if (p == 0 && sumRow != nullptr && !inlineClear)
-                    {
-                        std::memset(sumRow, 0, sizeof(std::uint64_t) * static_cast<std::size_t>(plan.sumColumns));
-                    }
-                }
-            }
-        }
-    }
-    // The vectorscope's trash cell (samples outside the zoomed plot) after its last row.
-    if (hist.extra > 0 && rowEnd == layout.plotH)
-    {
-        auto const trash = static_cast<std::size_t>(plan.planes) * planeCells;
-        hist.data<C>()[trash] = 0;
-        if (pictureColour)
-        {
-            hist.sums[static_cast<std::size_t>(plan.bins) * static_cast<std::size_t>(plan.sumColumns)] = 0;
-        }
+    case SimdLevel::Avx512:
+        prepareDisplayAvx512(plan, hist, display, col0, col1, decay);
+        break;
+    case SimdLevel::Avx2:
+        prepareDisplayAvx2(plan, hist, display, col0, col1, decay);
+        break;
+    default:
+        prepareDisplayChecked(plan, hist, display, col0, col1, decay);
+        break;
     }
 }
-} // namespace
 
-void collectTrace(RenderPlan const& plan, Histogram& hist, std::vector<TraceGroup>& trace, int rowBegin, int rowEnd, BinTotals* totals)
+void collectTrace(RenderPlan const& plan, Histogram& hist, std::vector<TraceGroup>& trace, int rowBegin, int rowEnd, BinTotals* totals, DisplayCells const* display)
 {
     trace.clear();
     rowEnd = rowEnd < 0 ? plan.layout.plotH : std::min(rowEnd, plan.layout.plotH);
@@ -1314,14 +991,11 @@ void collectTrace(RenderPlan const& plan, Histogram& hist, std::vector<TraceGrou
     {
         return;
     }
-    if (hist.wide)
+    if (display != nullptr && (hist.wide ? display->cells32.size() : display->cells16.size()) != hist.cells())
     {
-        collectTraceCells<std::uint32_t>(plan, hist, trace, rowBegin, rowEnd, totals);
+        display = nullptr;
     }
-    else
-    {
-        collectTraceCells<std::uint16_t>(plan, hist, trace, rowBegin, rowEnd, totals);
-    }
+    collectTraceChecked(plan, hist, trace, rowBegin, rowEnd, totals, display);
 }
 
 void applyTrace(std::vector<TraceGroup> const& trace, std::uint8_t* dst)

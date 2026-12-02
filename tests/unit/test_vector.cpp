@@ -362,6 +362,93 @@ TEST_CASE("golden: colour bars in the vectorscope sit in their 75 % and 100 % ta
     }
 }
 
+namespace
+{
+// A chroma gradient: Cb across, Cr down, each ±spread codes around 512 (the luma mid grey).
+std::vector<std::uint8_t> chromaGradient(int spread)
+{
+    Frame422 frame;
+    frame.allocate(1920, 1080);
+    frame.fill(500, 512, 512);
+    for (int y = 0; y < frame.height; ++y)
+    {
+        for (int x = 0; x < frame.chromaWidth(); ++x)
+        {
+            auto const i = static_cast<std::size_t>(y) * static_cast<std::size_t>(frame.chromaWidth()) + static_cast<std::size_t>(x);
+            frame.cb[i] = static_cast<std::uint16_t>(512 - spread + 2 * spread * x / (frame.chromaWidth() - 1));
+            frame.cr[i] = static_cast<std::uint16_t>(512 - spread + 2 * spread * y / (frame.height - 1));
+        }
+    }
+    return packPattern(frame);
+}
+} // namespace
+
+TEST_CASE("vectorscope: the target boxes and the centre box stay visible over a dense trace (1.4)")
+{
+    // At 5x a gradient of ±40 codes fills the centre box and more; the box is drawn over it.
+    auto const frame = chromaGradient(40);
+    ScopeEngine with(SimdLevel::Scalar);
+    with.configure({1920, 1080, v210RowBytes(1920)}, vectorSettings(5, "green", 60), 1920, 1080);
+    ScopeEngine without(SimdLevel::Scalar);
+    without.configure({1920, 1080, v210RowBytes(1920)}, vectorSettings(5, "green", 0), 1920, 1080);
+    auto const a = renderWith(with, frame);
+    auto const b = renderWith(without, frame);
+    int boxPixels = 0;
+    int onTrace = 0;
+    int shown = 0;
+    for (auto const& g : with.renderPlan().plotGraticule)
+    {
+        if (!g.over)
+        {
+            continue;
+        }
+        ++boxPixels;
+        if (lumaAt(b, g.x, g.row) > kBackgroundY + 8)
+        {
+            ++onTrace;
+            shown += lumaAt(a, g.x, g.row) != lumaAt(b, g.x, g.row) ? 1 : 0;
+        }
+    }
+    CHECK(boxPixels > 0);
+    CHECK(onTrace > boxPixels / 2);
+    CHECK(shown == onTrace);
+    // Only the boxes are over the trace: the rings, axes and vectors stay behind it.
+    CHECK(std::count_if(with.renderPlan().plotGraticule.begin(), with.renderPlan().plotGraticule.end(),
+              [](GraticulePixel const& g) { return !g.over; }) > boxPixels);
+}
+
+TEST_CASE("vectorscope: the trace ends at the hue ring, not at the square of the plot (1.4)")
+{
+    for (int zoom : {1, 5})
+    {
+        CAPTURE(zoom);
+        ScopeEngine engine(SimdLevel::Scalar);
+        engine.configure({1920, 1080, v210RowBytes(1920)}, vectorSettings(zoom), 1920, 1080);
+        // A corner of the plot (inside the square, outside the ring): 0.8 of the half side
+        // along both axes is 1.13 of it from the centre.
+        int const corner = 512 + static_cast<int>(0.8 * 600 / zoom);
+        int x = 0;
+        int y = 0;
+        REQUIRE(pixelOf(engine, corner, corner, x, y));
+        CHECK(litPixels(renderWith(engine, flat(500, corner, corner)), engine.renderPlan().layout) == 0);
+        // The same distance on the Cb axis is inside the ring: drawn.
+        CHECK(litPixels(renderWith(engine, flat(500, corner, 512)), engine.renderPlan().layout) > 0);
+        // Nothing lit outside the ring with a gradient over the whole plot.
+        auto const picture = renderWith(engine, chromaGradient(std::min(500, 600 / zoom)));
+        auto const& plan = engine.renderPlan();
+        int outside = 0;
+        for (int r = 0; r < plan.layout.plotH; ++r)
+        {
+            for (int px = 0; px < plan.layout.panelW; ++px)
+            {
+                bool const in = px >= plan.clipBegin[static_cast<std::size_t>(r)] && px < plan.clipEnd[static_cast<std::size_t>(r)];
+                outside += !in && lumaAt(picture, plan.layout.plotX + px, plan.layout.plotY + r) > kBackgroundY + 8 ? 1 : 0;
+            }
+        }
+        CHECK(outside == 0);
+    }
+}
+
 TEST_CASE("vectorscope graticule: the hue ring in the hue of its direction, level and width, the zoom text")
 {
     ScopeEngine engine(SimdLevel::Scalar);
@@ -620,13 +707,13 @@ TEST_CASE("golden hashes of the vectorscope and the picture colour")
         std::uint64_t hash;
     };
 #ifdef SCOPES_WITH_BLEND2D
-    std::initializer_list<Golden> const goldens = {Golden{"vectorscope-bars75", "vectorscope", "bars75", "green", 17380955653712384831ull},
-        Golden{"vectorscope-bars100", "vectorscope", "bars100", "green", 15799791018308207453ull}, Golden{"vectorscope-scene", "vectorscope", "scene", "green", 708120817668257836ull},
-        Golden{"vectorscope-picture-scene", "vectorscope", "scene", "picture", 9447825310821313191ull}, Golden{"luma-picture-scene", "luma", "scene", "picture", 14225330243929626618ull}};
+    std::initializer_list<Golden> const goldens = {Golden{"vectorscope-bars75", "vectorscope", "bars75", "green", 16652886178311499895ull},
+        Golden{"vectorscope-bars100", "vectorscope", "bars100", "green", 18407831156163211237ull}, Golden{"vectorscope-scene", "vectorscope", "scene", "green", 17211493552521354971ull},
+        Golden{"vectorscope-picture-scene", "vectorscope", "scene", "picture", 599977872122833672ull}, Golden{"luma-picture-scene", "luma", "scene", "picture", 14399218468563130968ull}};
 #else
-    std::initializer_list<Golden> const goldens = {Golden{"vectorscope-bars75", "vectorscope", "bars75", "green", 11188988094391039281ull},
-        Golden{"vectorscope-bars100", "vectorscope", "bars100", "green", 11879374138297924487ull}, Golden{"vectorscope-scene", "vectorscope", "scene", "green", 12397663604212149034ull},
-        Golden{"vectorscope-picture-scene", "vectorscope", "scene", "picture", 3342974221166313741ull}, Golden{"luma-picture-scene", "luma", "scene", "picture", 1138538144545188997ull}};
+    std::initializer_list<Golden> const goldens = {Golden{"vectorscope-bars75", "vectorscope", "bars75", "green", 13534122889612279929ull},
+        Golden{"vectorscope-bars100", "vectorscope", "bars100", "green", 10146455861806834799ull}, Golden{"vectorscope-scene", "vectorscope", "scene", "green", 6930819449547387125ull},
+        Golden{"vectorscope-picture-scene", "vectorscope", "scene", "picture", 4635607388831314986ull}, Golden{"luma-picture-scene", "luma", "scene", "picture", 16132928518056697327ull}};
 #endif
     for (auto const& golden : goldens)
     {

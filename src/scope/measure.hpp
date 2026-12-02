@@ -16,7 +16,7 @@ struct BinTotals
 {
     int bins = 0;
     int planes = 0;
-    std::array<std::vector<std::uint64_t>, 3> plane;
+    std::array<std::vector<std::uint64_t>, kMaxPlanes> plane;
     void reset(int binCount, int planeCount);
 };
 
