@@ -19,6 +19,8 @@ Fixes and features from test users comparing the scope with a reference waveform
 - **yRGB parade**: new mode `yrgb-parade` ("yRGB parade"): Y′, R′, G′ and B′ waveforms side by side, four panels. The measurements of the luma waveform and the RGB gamut share.
 - **Split layout**: `SCOPES_LAYOUT=split` (`layout` in `PATCH /api/v1/scope`, a select in the Scope tab): the mode on the left (the luma waveform when the mode is the vectorscope), the vectorscope on the right. New setting `SCOPES_SPLIT_RATIO` (`split_ratio`), 50–80 % of the width for the left part, default 67, live. `/api/v1/output` has `split_x` where the vectorscope's part starts.
 - **Vectorscope centre box**: a box around the centre (neutral), at 1× the size of the colour target boxes, growing with the zoom.
+- **Vectorscope boxes over the trace**: the colour target boxes and the centre box are drawn over the trace, so a dense trace no longer hides them. The rest of the graticule stays behind the trace.
+- **Vectorscope trace ends at the hue ring**: the trace is cut on the circle (the inner edge of the hue ring), no longer at the square around it. At 5× this replaced a straight edge at the plot's sides.
 - **Vectorscope zoom without a dot lattice**: at 5× one chroma code is about two cells, so the plot showed a regular grid of dots (one per code pair). The cells between neighbouring codes are now closed along both axes (as the gaps of the waveforms).
 - `mxl-scopes-bench --png OUT --v210 FILE`: one picture of a raw v210 frame as PNG (with `--modes`, `--trace-color`, `--layout`, `--zoom`). `--modes split` times the split layout.
 - `/api/v1/info` and the metrics report the version 1.4.0; the build stops when `src/version.hpp` and the CMake project version differ.

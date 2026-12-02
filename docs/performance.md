@@ -302,4 +302,6 @@ The 8-bit spread (each hit over the 4 codes of its step, §4.4 step 0), the per-
 | `split` | mandelbrot | 4.89 / 3.74 / 9.61 | 4.84 / 4.34 / 9.95 |
 | `vectorscope` 5× | mandelbrot (10-bit) | – | 3.08 / 4.44 / 7.66 |
 
+The vectorscope's cut at the hue ring (second correction round) makes it a little faster, as the corners are no longer drawn: AVX2, one thread, total ms before → after: 1× scene 5.19 → 4.80, 1× random 8.07 → 7.50, 5× scene 9.33 → 8.17, 5× random 9.78 → 8.78. The waveforms are unchanged.
+
 The picture (platform's measures on the luma waveform of the 8-bit test picture): rows brighter than 1.25× their neighbours / darker than 0.8× 92/234 → 75/116, row p99 8.57 → 1.84 (1.3.0: 214/638, 11.1), columns p99 1.07 → 1.05; downscaled 2×2 rows 60/103 → 39/80. The mean brightness of lit pixels is lower (138 → 106): a hit is spread over 4 rows.

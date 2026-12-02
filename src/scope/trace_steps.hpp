@@ -382,9 +382,20 @@ bool panelRow(RenderPlan const& plan, PanelPlan const& panel, C const* const* li
         {
             auto const& gp = plan.plotGraticule[gi];
             int const at = gp.x - x0;
+            a[at] = std::max(a[at], gp.alpha);
+            if (gp.over)
+            {
+                // A vectorscope box (§5.3): over the trace by its own alpha, neutral.
+                y[at] = blend(y[at], gp.luma, gp.alpha);
+                if ((at & 1) == 0)
+                {
+                    cb[at / 2] = blend(cb[at / 2], kBackgroundC, gp.alpha);
+                    cr[at / 2] = blend(cr[at / 2], kBackgroundC, gp.alpha);
+                }
+                continue;
+            }
             int const under = blend(kBackgroundY, gp.luma, gp.alpha) - kBackgroundY;
             y[at] = static_cast<std::uint16_t>(std::clamp(y[at] + scale1023(under, 1023 - level[at]), 4, 1019));
-            a[at] = std::max(a[at], gp.alpha);
             if ((at & 1) == 0 && (gp.cb != kBackgroundC || gp.cr != kBackgroundC))
             {
                 int const cover = 1023 - ((level[at] + level[at + 1] + 1) >> 1);
@@ -746,7 +757,11 @@ void collectTraceCells(RenderPlan const& plan, Histogram& hist, std::vector<Trac
     auto const planeCells = static_cast<std::size_t>(plan.columns) * static_cast<std::size_t>(plan.bins);
     auto const rowBytes = v210RowBytes(layout.width);
     std::array<std::vector<C>, kMaxPlanes> sampled;
-    if (!plan.identityColumns)
+    // The vectorscope's clip at the hue ring (§5.3) works on the sampled row: cells outside it
+    // read as empty there, so no trace is drawn (the histogram keeps them until it is cleared).
+    bool const clip = !plan.clipBegin.empty();
+    bool const sample = !plan.identityColumns || clip;
+    if (sample)
     {
         for (int p = 0; p < plan.planes; ++p)
         {
@@ -758,7 +773,7 @@ void collectTraceCells(RenderPlan const& plan, Histogram& hist, std::vector<Trac
     PictureRow picture;
     // Every plot row shows its own bin and column (the usual case up to 1080 lines): a row whose
     // cells are all zero need not be cleared.
-    bool const inlineClear = plan.identityColumns && plan.bins == layout.plotH;
+    bool const inlineClear = plan.identityColumns && plan.bins == layout.plotH && !clip;
     for (int r = rowBegin; r < rowEnd; ++r)
     {
         auto const row = static_cast<std::size_t>(layout.plotY + r);
@@ -771,13 +786,18 @@ void collectTraceCells(RenderPlan const& plan, Histogram& hist, std::vector<Trac
             rows[i] = hist.data<C>() + i * planeCells + static_cast<std::size_t>(bin) * static_cast<std::size_t>(plan.columns);
             // The intensities come from the display cells when there are any (§4.4).
             lines[i] = display != nullptr ? display->data<C>() + i * planeCells + static_cast<std::size_t>(bin) * static_cast<std::size_t>(plan.columns) : rows[i];
-            if (!plan.identityColumns)
+            if (sample)
             {
-                for (int px = 0; px < layout.panelW; ++px)
+                int const begin = clip ? plan.clipBegin[static_cast<std::size_t>(r)] : 0;
+                int const end = clip ? plan.clipEnd[static_cast<std::size_t>(r)] : layout.panelW;
+                auto* out = sampled[i].data();
+                std::fill(out, out + begin, C{0});
+                for (int px = begin; px < end; ++px)
                 {
-                    sampled[i][static_cast<std::size_t>(px)] = lines[i][plan.columnOf[static_cast<std::size_t>(px)]];
+                    out[px] = lines[i][plan.identityColumns ? static_cast<std::uint32_t>(px) : plan.columnOf[static_cast<std::size_t>(px)]];
                 }
-                lines[i] = sampled[i].data();
+                std::fill(out + end, out + layout.panelW, C{0});
+                lines[i] = out;
             }
         }
         std::uint64_t* sumRow = pictureColour ? hist.sums.data() + static_cast<std::size_t>(bin) * static_cast<std::size_t>(plan.sumColumns) : nullptr;

@@ -62,6 +62,8 @@ struct GraticulePixel
     // Neutral except the vectorscope's hue ring (§5.3); taken at even x (4:2:2).
     std::uint16_t cb = 512;
     std::uint16_t cr = 512;
+    // Drawn over the trace instead of behind it (the vectorscope's target boxes, §5.3).
+    bool over = false;
 };
 
 struct GraticuleLine
@@ -136,6 +138,10 @@ struct RenderPlan
     // The vectorscope (§5.3) and its zoom.
     bool vector = false;
     int zoom = 1;
+    // The vectorscope's trace ends at the hue ring (§5.3): per plot row r, the panel pixels
+    // [clipBegin[r], clipEnd[r]) inside it; empty in the waveforms (no clip).
+    std::vector<std::uint16_t> clipBegin;
+    std::vector<std::uint16_t> clipEnd;
     // The picture trace colour (§4.4): a cell in the colour of its samples, from the sums next to
     // its count (AnalysePlan::sums, sumShift). Luma: the luma of plot row r is pictureY[r] (its
     // bin's centre code), the chroma the cell's mean. Vectorscope: the chroma of pixel column x

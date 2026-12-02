@@ -204,8 +204,9 @@ Ycbcr10 hueColour(double pb, double pr)
 
 // The vectorscope graticule (§5.3) into plan.plotGraticule, behind the trace: the hue ring at the
 // edge, rings every 10 % of 350 mV of chroma, the Cb and Cr axes, a vector towards each colour,
-// the skin-tone line, the 75 % and 100 % target boxes and the colour names; the zoom ("2×") right
-// of the plot. Drawn on a grid of the plot first, the brightest element wins a pixel.
+// the skin-tone line and the colour names; the 75 % and 100 % target boxes and the centre box
+// over the trace (1.4); the zoom ("2×") right of the plot. Drawn on a grid of the plot first, the
+// brightest element wins a pixel. Also the trace's clip at the inner edge of the hue ring.
 void vectorGraticule(RenderPlan& plan, DisplaySettings const& settings, int lineLuma)
 {
     auto const& layout = plan.layout;
@@ -246,24 +247,59 @@ void vectorGraticule(RenderPlan& plan, DisplaySettings const& settings, int line
     double const outer = side / 2.0 - 0.5;
     double const ringWidth = 2.0 * s * width;
     double const inner = outer - ringWidth;
+    // The trace ends at the hue ring (1.4): per plot row, the pixels whose centre lies inside it.
+    plan.clipBegin.assign(static_cast<std::size_t>(layout.plotH), 0);
+    plan.clipEnd.assign(static_cast<std::size_t>(layout.plotH), 0);
+    for (int y = 0; y < layout.plotH; ++y)
+    {
+        double const dy = cy - (y + 0.5);
+        double const half = inner * inner - dy * dy;
+        if (half > 0)
+        {
+            double const h = std::sqrt(half);
+            // x inside when |x + 0.5 − cx| < h.
+            int const first = std::max(0, static_cast<int>(std::floor(cx - h - 0.5)) + 1);
+            int const last = std::min(side, static_cast<int>(std::ceil(cx + h - 0.5)));
+            if (last > first)
+            {
+                plan.clipBegin[static_cast<std::size_t>(y)] = static_cast<std::uint16_t>(first);
+                plan.clipEnd[static_cast<std::size_t>(y)] = static_cast<std::uint16_t>(last);
+            }
+        }
+    }
     struct Cell
     {
         std::uint16_t alpha = 0;
         std::uint16_t y = 0;
         std::uint16_t cb = 512;
         std::uint16_t cr = 512;
+        bool over = false;
     };
     std::vector<Cell> grid(static_cast<std::size_t>(side) * static_cast<std::size_t>(side));
     auto const alphaOf = [&](double strength) { return static_cast<std::uint16_t>(std::lround(1023.0 * strength * level / 100.0)); };
-    auto const put = [&](int x, int y, std::uint16_t alpha, int luma, int cb = 512, int cr = 512) {
+    auto const put = [&](int x, int y, std::uint16_t alpha, int luma, int cb = 512, int cr = 512, bool over = false) {
         if (x < 0 || y < 0 || x >= side || y >= side)
         {
             return;
         }
         auto& cell = grid[static_cast<std::size_t>(y) * static_cast<std::size_t>(side) + static_cast<std::size_t>(x)];
-        if (alpha > cell.alpha)
+        // A box (over the trace) also wins a pixel of the same brightness.
+        if (alpha > cell.alpha || (over && alpha == cell.alpha))
         {
-            cell = {alpha, static_cast<std::uint16_t>(luma), static_cast<std::uint16_t>(cb), static_cast<std::uint16_t>(cr)};
+            cell = {alpha, static_cast<std::uint16_t>(luma), static_cast<std::uint16_t>(cb), static_cast<std::uint16_t>(cr), over};
+        }
+    };
+    // A box outline: a square of `size` + 1 pixels from (x0, y0), the graticule width, over the trace.
+    auto const square = [&](int x0, int y0, int size, std::uint16_t alpha) {
+        for (int k = 0; k <= size; ++k)
+        {
+            for (int w = 0; w < width; ++w)
+            {
+                put(x0 + k, y0 + w, alpha, lineLuma, 512, 512, true);
+                put(x0 + k, y0 + size - w, alpha, lineLuma, 512, 512, true);
+                put(x0 + w, y0 + k, alpha, lineLuma, 512, 512, true);
+                put(x0 + size - w, y0 + k, alpha, lineLuma, 512, 512, true);
+            }
         }
     };
     // A line of the graticule width from (x0, y0) along the unit vector (dx, dy), `length` pixels.
@@ -328,18 +364,7 @@ void vectorGraticule(RenderPlan& plan, DisplaySettings const& settings, int line
         // every zoom, so it grows with the zoom; at 1× it has the size of the target boxes.
         {
             int const half = std::min(box * zoom, static_cast<int>(inner) - 1);
-            int const x0 = static_cast<int>(std::floor(cx)) - half;
-            int const y0 = static_cast<int>(std::floor(cy)) - half;
-            for (int k = 0; k <= 2 * half; ++k)
-            {
-                for (int w = 0; w < width; ++w)
-                {
-                    put(x0 + k, y0 + w, boxAlpha, lineLuma);
-                    put(x0 + k, y0 + 2 * half - w, boxAlpha, lineLuma);
-                    put(x0 + w, y0 + k, boxAlpha, lineLuma);
-                    put(x0 + 2 * half - w, y0 + k, boxAlpha, lineLuma);
-                }
-            }
+            square(static_cast<int>(std::floor(cx)) - half, static_cast<int>(std::floor(cy)) - half, 2 * half, boxAlpha);
         }
         for (auto const& t : targets)
         {
@@ -357,18 +382,7 @@ void vectorGraticule(RenderPlan& plan, DisplaySettings const& settings, int line
                 {
                     continue;
                 }
-                int const x0 = static_cast<int>(std::floor(bx)) - box;
-                int const y0 = static_cast<int>(std::floor(by)) - box;
-                for (int k = 0; k <= 2 * box; ++k)
-                {
-                    for (int w = 0; w < width; ++w)
-                    {
-                        put(x0 + k, y0 + w, boxAlpha, lineLuma);
-                        put(x0 + k, y0 + 2 * box - w, boxAlpha, lineLuma);
-                        put(x0 + w, y0 + k, boxAlpha, lineLuma);
-                        put(x0 + 2 * box - w, y0 + k, boxAlpha, lineLuma);
-                    }
-                }
+                square(static_cast<int>(std::floor(bx)) - box, static_cast<int>(std::floor(by)) - box, 2 * box, boxAlpha);
             }
             // The name just inside the hue ring, on the colour's vector (its box clear of the
             // ring): rasterised, then graticule pixels of its coverage.
@@ -399,7 +413,7 @@ void vectorGraticule(RenderPlan& plan, DisplaySettings const& settings, int line
                 auto const& cell = grid[static_cast<std::size_t>(y) * static_cast<std::size_t>(side) + static_cast<std::size_t>(x)];
                 if (cell.alpha > 0)
                 {
-                    plan.plotGraticule.push_back({static_cast<std::uint16_t>(layout.plotX + x), static_cast<std::uint16_t>(layout.plotY + y), cell.alpha, cell.y, cell.cb, cell.cr});
+                    plan.plotGraticule.push_back({static_cast<std::uint16_t>(layout.plotX + x), static_cast<std::uint16_t>(layout.plotY + y), cell.alpha, cell.y, cell.cb, cell.cr, cell.over});
                 }
             }
         }
