@@ -25,6 +25,12 @@ Fixes and features from test users who compared the scope with a reference wavef
 - **Vectorscope:** a centre box that grows with the zoom; the target boxes over the trace; the trace cut at the hue ring; no dot lattice at 5×.
 - The display pass runs with AVX2 or AVX-512 (as `SCOPES_SIMD` chose): about 5 times faster than scalar, the same picture.
 
+## Image
+
+- `ghcr.io/leeo86/mxl-scopes:1.4.0`, built by the container workflow from the tag `v1.4.0` (= `8e9bfe7`).
+- Digest: **sha256:b17ce98435659fb1b8b0ec7ac248bce1dfc7cbf6c75d3aa0f3bd274b2f5898b4** (the image index; pin it); linux/amd64 manifest `sha256:e87e3d76aeb857a049ce6c4aefa99f0bbc975df145642204924640279cb8eb86`.
+- Unchanged: uid 1000, MXL 218ddaa.
+
 ## What changes for the platform
 
 - **New settings** (catalog): `SCOPES_AFTERGLOW_MS` (integer 0–2000, default 160), `SCOPES_LAYOUT` (`single` or `split`, default `single`), `SCOPES_SPLIT_RATIO` (integer 50–80, default 67). New value of `SCOPES_MODE`: `yrgb-parade`.
