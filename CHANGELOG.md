@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.0 (2026-12-02)
 
 Fixes and features from test users comparing the scope with a reference waveform monitor on 8-bit content in 10-bit SDI/ST 2110 (luma codes on multiples of 4).
 
