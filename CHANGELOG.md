@@ -1,5 +1,18 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **An input stayed on NO SIGNAL for ever** after its flow was replaced by one with a lower grain rate (for example 50p to 25p): the scope waited for a grain number that only the old flow would have reached.
+- **The same when the flow went on in another directory with the same domain id** (a mirror and its origin, when a source moves to or from the host) while the files of the killed writer stayed: after 2 s without a grain the scope now looks for the flow in the other directory (log `input_other_domain`). When several directories have the domain id, the one that has the flow is used, then the original before a mirror.
+- The last picture of a flow whose writer is long gone no longer shows as a running input for `SCOPES_HOLD_MS` after a route or a restart.
+- A source that appears after a long time is shown within 3 s (the longest pause between two tries is 2 s, was 5 s).
+- **A stopping scope removed the output domain of its replacement.** With `MXL_CLEANUP_ON_EXIT=true` and two scopes with the same ids for a moment (the new one started before the old one had ended), the old one deleted the domain the new one was writing into. The domain now stays while another process writes a flow in it (log `domain_cleanup_skipped`).
+- **The output domain came back only when the output flow was open.** When it was removed in the moment the output format changed, or before the flow was made, the scope never created it again; and when only `domain_def.json` was removed, nobody noticed (new log `output_domain_lost`).
+- The output domain is removed at the end only when its `domain_def.json` has the id of this instance (whatever its label) and no other domain is below it. In a directory with another id no left-over flows are cleaned up.
+- `input_grains_skipped_total` missed some grains when the writer of the input left out grains.
+
 ## 1.4.0 (2026-12-02)
 
 Fixes and features from test users comparing the scope with a reference waveform monitor on 8-bit content in 10-bit SDI/ST 2110 (luma codes on multiples of 4).
