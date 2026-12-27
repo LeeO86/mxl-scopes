@@ -122,9 +122,9 @@ Lab host as in M2, the camera clip as 1080p50, the scope on one core with its ow
 
 ## M4 (2026-10-23)
 
-### The test platform (i9-9900K hosts, AVX2), scopes 1.0.0
+### A test production (desktop CPU, AVX2), scopes 1.0.0
 
-Measured by the platform on test-all, 1080p50 input, 25 Hz, no preview (1.0.0 has none):
+Measured in a test production, 1080p50 input, 25 Hz, no preview (1.0.0 has none):
 
 | Mode | CPU (core) | RSS |
 | --- | --- | --- |
@@ -135,7 +135,7 @@ Measured by the platform on test-all, 1080p50 input, 25 Hz, no preview (1.0.0 ha
 | `ycbcr-overlay` | 0.18 | 114 MB |
 | `luma` with `SCOPES_OUTPUT_KEY=true` (v210a) | 0.17 | — |
 
-Keyed scope over a picture (the M2 exit check), 06:24–06:29Z: multiviewer 1.4.6 on CUDA, the scope's v210a tile (scale fill, on top) over a player tile. The picture shows through the key, with the trace and graticule over it (seen by the maintainer). Multiviewer compose 1.56 ms (1.54 unkeyed); 0 late and 0 missed on both.
+Keyed scope over a picture (the M2 exit check): multiviewer 1.4.6 on CUDA, the scope's v210a tile (scale fill, on top) over a player tile. The picture shows through the key, with the trace and graticule over it (seen by the maintainer). Multiviewer compose 1.56 ms (1.54 unkeyed); 0 late and 0 missed on both.
 
 The platform host is about twice as fast per update as the lab's Skylake-SP at its idle clock (luma 0.10 against 0.23 core).
 

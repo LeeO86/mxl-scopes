@@ -1,6 +1,6 @@
 # mxl-scopes 1.4.0
 
-Fixes and features from test users who compared the scope with a reference waveform monitor on 8-bit content in 10-bit SDI / ST 2110. Every item is in `CHANGELOG.md`.
+Fixes and features from comparing the scope with a reference waveform monitor on 8-bit content in 10-bit SDI / ST 2110. Every item is in `CHANGELOG.md`.
 
 ## Upgrade and rollback — read first
 
@@ -41,4 +41,4 @@ Fixes and features from test users who compared the scope with a reference wavef
 ## Tested
 
 - CI green: build and unit tests, TSan, Dockerfile, image; scalar, AVX2 and AVX-512 render the same bytes.
-- Live tests on test-all with the test builds (2026-12-01/02) by the test users and the platform; their corrections are in this release.
+- Live tests of the test builds in a test production; the corrections are in this release.

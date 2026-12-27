@@ -234,7 +234,7 @@ Progress (2026-10-22, `feat/m2`; the maintainer's decisions of 2026-10-22: M2 be
 - [x] Golden pictures of every mode (`docs/golden`, including `ycbcr-overlay`); `scope.sh` with v210a and every mode switched live without a new flow id.
 - [x] Benchmark of every mode with one and two threads, and the process CPU per mode before and after in the lab (`docs/performance.md`).
 - [ ] Desktop-class numbers (no desktop-class host in the lab).
-- [x] Keyed scope over a picture on the multiviewer (M2 exit): passed on the platform's test-all on 2026-10-23 (06:24–06:29Z) with multiviewer 1.4.6 on CUDA and scopes 1.0.0 with `SCOPES_OUTPUT_KEY=true`: the keyed tile (scale fill, on top) over a player tile; the maintainer saw the picture through the key with the trace and graticule over it. Multiviewer compose 1.56 ms (1.54 unkeyed), the scope 0.17 core keyed against 0.10 unkeyed (i9-9900K), 0 late and 0 missed on both. The lab's multiviewer 1.4.4 on the CPU backend did not key (it blended the key into the tile image); 1.4.6 on CUDA does.
+- [x] Keyed scope over a picture on the multiviewer (M2 exit): passed in a test production on 2026-10-23 with multiviewer 1.4.6 on CUDA and scopes 1.0.0 with `SCOPES_OUTPUT_KEY=true`: the keyed tile (scale fill, on top) over a player tile; the maintainer saw the picture through the key with the trace and graticule over it. Multiviewer compose 1.56 ms (1.54 unkeyed), the scope 0.17 core keyed against 0.10 unkeyed (desktop CPU), 0 late and 0 missed on both. The lab's multiviewer 1.4.4 on the CPU backend did not key (it blended the key into the tile image); 1.4.6 on CUDA does.
 
 ### M2 numbers
 
@@ -270,7 +270,7 @@ Progress (2026-10-23, `feat/m3`, for 1.1.0 with M4 by the maintainer's decision 
 - AMWA IS-04-01, IS-05-01, IS-05-02, BCP-007-03-01 (`tests/nmos/amwa.sh`).
 - Container image with OCI and MXL labels, tags, Compose demo, `deploy/k8s/deployment.yaml`, Grafana dashboard.
 - README (settings, ports, exit codes, API, widgets, platform notes), CHANGELOG, AGENTS.md.
-- Platform hand-off: catalog entry, chart type, productions row and the measured resources (SPECIFICATION §15), as a note to the platform maintainers (they own that repo).
+- Platform hand-off: the defaults, the environment and the measured resources (SPECIFICATION §15), as a note to the platform maintainers.
 - Release 1.0.0 with the platform release notes (Appendix B.3 of the convention).
 - A design note for the CUDA backend (stage 4): histogram kernel with shared-memory atomics per column strip, render and pack on the device, the same integer LUTs, a GPU = CPU byte test.
 
@@ -278,7 +278,7 @@ Exit: 1.0.0 released and deployable by the platform.
 
 Progress (2026-10-23, `feat/m4`, for 1.1.0 with M3; 1.0.0 was released after M2, deviation 26):
 
-- [x] Performance: the lab with the preview on and off (`docs/performance.md` "M3"); the platform's CPU and RSS per mode on the i9 (the desktop class, `docs/performance.md` "M4"). The 1 h runs per §13 case on both classes are replaced by the soak and the platform's live measurement.
+- [x] Performance: the lab with the preview on and off (`docs/performance.md` "M3"); the platform's CPU and RSS per mode on the desktop class (`docs/performance.md` "M4"). The 1 h runs per §13 case on both classes are replaced by the soak and the platform's live measurement.
 - [x] 1 h soak with two instances on one node: no leak, RSS flat; A 0 late after its first minute; B 16 late and 1 missed, all at start-up or in two bursts while other work ran on the host, none in the last 43 minutes (`docs/performance.md`).
 - [x] AMWA IS-04-01, IS-05-01, IS-05-02, BCP-007-03-01 in CI (`tests/nmos/amwa.sh`, expected list with reasons); the receiver caps fix.
 - [x] Container image with OCI and MXL labels and tags (since M0; the tag must match the version), Compose demo, `deploy/k8s/deployment.yaml`, Grafana dashboard with provisioning; standard process metrics.
@@ -392,4 +392,4 @@ Resolved 2026-10-22: the multiviewer 1.4.3 crash (exit 139) on the test player's
 
 Open (2026-10-22):
 
-1. ~~The multiviewer 1.4.4 (CPU backend) does not key a `video/v210a` tile.~~ Resolved 2026-10-23: the keyed scope passed on test-all with multiviewer 1.4.6 (CUDA); see M2.
+1. ~~The multiviewer 1.4.4 (CPU backend) does not key a `video/v210a` tile.~~ Resolved 2026-10-23: the keyed scope passed in a test production with multiviewer 1.4.6 (CUDA); see M2.

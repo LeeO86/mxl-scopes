@@ -183,7 +183,7 @@ The plot area has `C` columns and `B` bins (rows). Defaults: the plot's width an
 - Each cell's count `c` maps to a trace intensity `I` (0–1023) through a lookup table `I = LUT[min(c, c_max)]`.
 - The table is built once per settings change in double precision and rounded to integers. Every backend uses the same table, so the mapping is exact.
 - Default curve (1.4): `I = 1023 × ln(1 + 100 x) / ln(101)` with `x = min(1, g × c / c_ref)`, where `c_ref` = samples taken per column (the count of a cell that holds a whole flat column; the vectorscope: samples / columns) and `g` = `SCOPES_INTENSITY` / 100 × 109. So one sample hit has a fixed brightness, whatever the picture shows: at 1080 lines one hit is about 50 %, two 64 %, ten 98 %, twelve full. `c_ref` only keeps the brightness when the line and pixel steps change; it never depends on the picture. A flat field or a bar is one saturated row. `SCOPES_INTENSITY` is 1–1000 %, default 100; at 5 % one hit is at `SCOPES_TRACE_MIN`.
-  Why (2026-12-01, test users comparing with a reference waveform monitor): they all turned the intensity to the top, and still found the trace dim. Before (1.3) the gain was 20: one hit about 21 %, a cell needed a twentieth of its column to be full. (2026-11-16 the logarithm replaced `1023 × (1 − exp(−g × c / c_ref))`, which left 80 % of a camera picture's lit cells at `SCOPES_TRACE_MIN`; 2026-10-15 the first draft used `c_ref` / `B` and gain 4.)
+  Why (2026-12-01, compared with a reference waveform monitor): with the intensity at the top the trace was still dim. Before (1.3) the gain was 20: one hit about 21 %, a cell needed a twentieth of its column to be full. (2026-11-16 the logarithm replaced `1023 × (1 − exp(−g × c / c_ref))`, which left 80 % of a camera picture's lit cells at `SCOPES_TRACE_MIN`; 2026-10-15 the first draft used `c_ref` / `B` and gain 4.)
 - `c = 0` always maps to the background. Any `c ≥ 1` maps to at least `SCOPES_TRACE_MIN` (default 96 of 1023), so a single sample stays visible.
 - Trace colour: `I` scales a colour in Y′CbCr. Luma waveform and vectorscope: `SCOPES_TRACE_COLOR` (`green` default, `white`, `amber`, `picture`). Parades and overlay: each component in its own colour (Y white, Cb blue, Cr red; R red, G green, B blue). In the RGB overlay, colours of the three components in one cell add in R′G′B′ and are clamped, so a neutral grey trace is white.
 - **Picture colour** (`picture`, from 1.3): each trace point shows the colour of the samples in it. The analyse step keeps, next to the counts, 32-bit sums of the samples: in the luma waveform the Cb and Cr of each sample's co-sited pair (§4.8), one 64-bit word (both sums) per two cells of a bin (columns 2j and 2j + 1, the two pixels of a 4:2:2 chroma sample); in the vectorscope the co-sited Y′ per cell (the cell's position is its chroma). Each code is shifted right before it is added when the largest sum of an update could pass 31 bits (UHD with many grains); the mean adds the half step back. The colour is one per output pixel pair, as the chroma of a 4:2:2 picture: (Y′, Cb, Cr) with Y′ the luma (the waveform row's bin centre code, or the vectorscope cell's mean Y′) and Cb, Cr the chroma (the mean over the pair's word, or the vectorscope cell's centre). The rule, so a trace stays readable on black:
@@ -654,7 +654,7 @@ The Kubernetes default for the catalog (§15) comes from these numbers.
 
 ### 15.1 Ports
 
-Defaults in use by the siblings (from their READMEs): decklink 8080/3212, st2110-gateway 8090, fabrics-agent 8095/3232, webrtc-monitor 8100/3242 (MediaMTX 8554, 8889, 8888, 8189, 9997, 9998; TSL 8912/8913), multiviewer 8110/3262 (MediaMTX 8754, 8789, 8788, 8389; TSL 8910/8911), srt-gateway 8120/3272, test-player 8130/3282, color-corrector 8140/3292, replay 8150/3302 (MediaMTX 8854, 8689, 8688, 8489), audio-mixer 8160/3312 (MediaMTX 8954, 8599, 8199), browser-source 8160/3312, FlowXer 9620 (engine 8654, 8989, 8988, 8289, 9897), registry 3210/3211.
+Defaults in use by the siblings (from their READMEs): decklink 8080/3212, st2110-gateway 8090, fabrics-agent 8095/3232, webrtc-monitor 8100/3242 (MediaMTX 8554, 8889, 8888, 8189, 9997, 9998; TSL 8912/8913), multiviewer 8110/3262 (MediaMTX 8754, 8789, 8788, 8389; TSL 8910/8911), srt-gateway 8120/3272, test-player 8130/3282, color-corrector 8140/3292, replay 8150/3302 (MediaMTX 8854, 8689, 8688, 8489), audio-mixer 8160/3312 (MediaMTX 8954, 8599, 8199), browser-source 8160/3312, registry 3210/3211.
 
 For mxl-scopes (the next free step of the pattern; confirmed by the maintainer 2026-10-15):
 
@@ -671,7 +671,7 @@ On the platform the shared MediaMTX is used, so only the web and NMOS ports are 
 
 ### 15.2 Catalog entry
 
-In `media_function_catalog` (`inventories/shared/group_vars/all/apps.yml`):
+As values for a catalog of media functions:
 
 ```yaml
   scopes:
@@ -695,11 +695,11 @@ In `media_function_catalog` (`inventories/shared/group_vars/all/apps.yml`):
 
 ### 15.3 Chart type
 
-A `mxl-common.type.scopes` template in the common chart, in the style of the color-corrector type:
+What a chart sets:
 
 - env: `SCOPES_MODE`, `SCOPES_UPDATE_RATE`, `SCOPES_OUTPUT_FORMAT`, `SCOPES_OUTPUT_KEY` from `values`; `SCOPES_STATE_DIR=/config`; `MXL_DOMAIN_SCAN_PATH`, `MXL_OUTPUT_DOMAIN_DIR`, `MXL_OUTPUT_DOMAIN_ID`, `MXL_CLEANUP_ON_EXIT=true`; `WEB_PORT`, `NMOS_PORT`; the common NMOS env (registry, `NMOS_SEED=<production>-<function>`, label, tags, `NMOS_HOST_ADDRESS` = pod IP); the shared preview (`PREVIEW_PUBLISH_URL`, `PREVIEW_PATH_PREFIX=<production>/<function>`, `PREVIEW_WHEP_URL`, `PREVIEW_HLS_URL`); `WIDGET_FRAME_ANCESTORS='self' https://designer.<fqdn>`;
 - Service ports `http` and `nmos`; metrics on `http`; probes `/livez`, `/readyz`; MXL mount and config mount; `terminationGracePeriodSeconds` 20.
-- `docs/productions.md` types row: `scopes` | `LeeO86/mxl-scopes` | none (AVX2) | `mode`, `updateRate`, `format`, `key` | config | one input per instance; about 0.1 core per 1080p50 luma scope at 25 Hz (measured on the platform 2026-10-23: 0.10 luma, 0.16–0.26 the other modes, 0.17 with a key).
+- GPU: none (AVX2). One input per instance; about 0.1 core per 1080p50 luma scope at 25 Hz (measured on the platform 2026-10-23: 0.10 luma, 0.16–0.26 the other modes, 0.17 with a key).
 
 ### 15.4 Designer
 
@@ -726,7 +726,7 @@ The open questions of the draft, now decided: question 7 is **MIT** (not Apache-
 11. **Preview quality (judged in the lab 2026-10-23: at 540p the traces of a camera picture stay readable; the area average dims one-pixel lines, the MXL output keeps the full picture).** H.264 4:2:0 at 540p softens thin coloured traces. A browser-drawn scope (histogram over the WebSocket, drawn on a canvas) would be sharper and cheaper, but it is a second renderer. *Recommendation:* WebRTC for v1 as decided; judge it in the lab (M3); keep the canvas as a stage-2 option.
 12. **Alarms.** Out-of-range shares are measured. Should they raise alarms (for example to the multiviewer as a tally or label)? *Recommendation:* metrics and UI only in v1; alarms after the operators have seen real numbers.
 13. **Persistence.** *Recommendation:* stage 2, off by default.
-14. **Ports.** *Recommendation:* 8170/3322 and the MediaMTX block 8574/8579/8578/8279, after a check against the platform's current port table (`ports_media`) and FlowXer; and resolve the 8160/3312 clash of browser-source and audio-mixer at the same time.
+14. **Ports.** *Recommendation:* 8170/3322 and the MediaMTX block 8574/8579/8578/8279, after a check against the platform's current port table; and resolve the 8160/3312 clash of browser-source and audio-mixer at the same time.
 
 ---
 
