@@ -25,6 +25,7 @@
 
 - The start checks the kernel's TAI offset (37 s). When it is wrong, every grain index is off: log `timing_untrusted`, `timing_trusted` in `/readyz` and metric `mxl_scopes_timing_trusted` 0. The scope runs all the same.
 - Metric `mxl_scopes_input_grains_invalid_total`: grains the writer of the input marked as invalid (they are not analysed).
+- README: what an instance writes and needs (flows, shared memory, labels, state files, delay). New [docs/contract-conformance.md](docs/contract-conformance.md).
 
 ## 1.4.0 (2026-12-02)
 

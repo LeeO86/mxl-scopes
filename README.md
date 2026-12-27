@@ -66,6 +66,20 @@ Environment > `SCOPES_CONFIG_FILE` (flat JSON, else `<SCOPES_STATE_DIR>/config.j
 | `GET`, `PUT /api/v1/config`; `GET /api/v1/config/export`, `POST /api/v1/config/import`, `GET /api/v1/config/env` | settings with their origin |
 | `/livez`, `/readyz`, `/metrics` | probes; Prometheus, prefix `mxl_scopes_` |
 
+## What an instance writes and needs
+
+- **Flows:** one, `video/v210` (or `video/v210a` with `SCOPES_OUTPUT_KEY=true`), `SCOPES_OUTPUT_FORMAT` at `SCOPES_OUTPUT_RATE`. A change of format, rate or key makes a new flow id, and so does an input with another rate while the rate is `input`: connections to the output have to be made again. A fixed rate keeps the id.
+- **Shared memory:** the output ring holds `MXL_HISTORY_DURATION_NS` (200 ms): 10 grains at 50p, 53 MiB for 1080p50 `video/v210` (measured). With a key it is half as much again, for 2160p four times as much (calculated). It counts towards the container's memory.
+- **Labels:** receiver `Scopes In Video`, sender `Scopes Out Video` (group hints `Scopes In:Video`, `Scopes Out:Video`).
+- **State files** in `SCOPES_STATE_DIR`: `config.json` (settings changed in the UI or by the API) and `routes.json` (the active connection). `mediamtx.yml` is generated at every start. An import merges: settings that are not in the document stay, settings of the environment are skipped, the route applies at the next start.
+- **Delay:** at most one update interval plus 2 output frames from the input picture to the scope that shows it (25 Hz updates and 50p: 80 ms).
+- **Rights:** any uid that can write the output domain and the state directory, no capabilities, a read-only root file system with a `/tmp` of 16 MiB. No GPU needed. No proxy setting is read, and nothing is fetched from the internet.
+- **Readiness:** `/readyz` is 200 when the output flow exists and the node was registered once. A registry that goes away later shows as `nmos_registered: false` and `mxl_scopes_nmos_registry_up` 0.
+- **Late grains:** `mxl_scopes_output_frames_late_total` rises when the CPU limit of the container holds the scope back; a missed grain counts as late too ([docs/performance.md](docs/performance.md)).
+- One instance per seed: stop the old one before the new one starts.
+
+[docs/contract-conformance.md](docs/contract-conformance.md) says how the function meets the contract for MXL media functions.
+
 ## Build
 
 ```sh
