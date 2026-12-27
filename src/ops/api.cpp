@@ -144,7 +144,7 @@ bool Api::ready(std::string* reason) const
         }
         return false;
     }
-    if (config_.nmosEnable && !config_.nmosRegistryAddress.empty() && !state_.nmosUp())
+    if (config_.nmosEnable && !config_.nmosRegistryAddress.empty() && !state_.nmosWasUp())
     {
         if (reason != nullptr)
         {
@@ -599,7 +599,14 @@ HttpResponse Api::handle(HttpRequest const& request)
     if (path == "/readyz")
     {
         std::string reason;
-        return ready(&reason) ? jsonResponse(200, "{\"status\":\"ready\"}") : jsonResponse(503, "{\"status\":\"not_ready\",\"reason\":" + quote(reason) + "}");
+        bool const isReady = ready(&reason);
+        std::string body = isReady ? "{\"status\":\"ready\"" : "{\"status\":\"not_ready\",\"reason\":" + quote(reason);
+        if (config_.nmosEnable && !config_.nmosRegistryAddress.empty())
+        {
+            body += ",\"nmos_registered\":" + boolean(state_.nmosUp());
+        }
+        body += ",\"timing_trusted\":" + boolean(state_.timingTrusted()) + "}";
+        return jsonResponse(isReady ? 200 : 503, body);
     }
     if (path == "/metrics")
     {

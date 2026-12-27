@@ -101,7 +101,7 @@ Route the receiver "Scopes In Video" over IS-05, open `http://<host>:8170/`, and
 
 - `./build/unit-tests`: the engine (SIMD = scalar byte for byte, threads, cell widths), measurements, key, preview plan and scaler, widgets, API, config.
 - `tests/integration/scope.sh` and `tests/integration/preview.sh` (MediaMTX release binary): the process with MXL, NMOS, the output, the preview and the widget routes.
-- `tests/integration/reopen.py`: a source that pauses, stops, is replaced or moves to another directory; `tests/integration/output_domain.py`: the output domain is removed, or shared with a replacement.
+- `tests/integration/reopen.py`: a source that pauses, stops, is replaced or moves to another directory; `tests/integration/output_domain.py`: the output domain is removed, or shared with a replacement; `tests/integration/nmos_state.py`: readiness while the registry comes and goes, IS-04 against IS-05 after a format change.
 - `tests/nmos/amwa.sh off build/mxl-scopes`: AMWA IS-04-01, IS-05-01, IS-05-02 and BCP-007-03-01 with an nmos-cpp registry (CI); every non-Pass result is listed with its reason in `tests/nmos/amwa-expected-off.json`.
 
 ## Exit codes

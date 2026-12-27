@@ -12,6 +12,19 @@
 - **The output domain came back only when the output flow was open.** When it was removed in the moment the output format changed, or before the flow was made, the scope never created it again; and when only `domain_def.json` was removed, nobody noticed (new log `output_domain_lost`).
 - The output domain is removed at the end only when its `domain_def.json` has the id of this instance (whatever its label) and no other domain is below it. In a directory with another id no left-over flows are cleaned up.
 - `input_grains_skipped_total` missed some grains when the writer of the input left out grains.
+- **NMOS after a change of the output format or rate**: the list of flows had an empty entry, the source kept the old rate, and the sender's constraints still named the old flow.
+- NMOS: `auto` in a PATCH on the sender gave an empty flow and a zero domain; it now gives the flow the scope writes.
+- NMOS: a receiver that was enabled without a sender id was active on IS-05 and not on IS-04.
+- `config.json` and `routes.json` are synced to disk before they replace the old file, so a power cut leaves the old or the new content. A failed write is logged (`state_write_failed`) and leaves no temporary file.
+
+### Changed
+
+- **`/readyz` no longer turns to 503 when the NMOS registry goes away.** It is 503 until the node was registered once, then the registry does not count any more. The answer has a new field `nmos_registered`; the metric `mxl_scopes_nmos_registry_up` shows the same.
+
+### Added
+
+- The start checks the kernel's TAI offset (37 s). When it is wrong, every grain index is off: log `timing_untrusted`, `timing_trusted` in `/readyz` and metric `mxl_scopes_timing_trusted` 0. The scope runs all the same.
+- Metric `mxl_scopes_input_grains_invalid_total`: grains the writer of the input marked as invalid (they are not analysed).
 
 ## 1.4.0 (2026-12-02)
 

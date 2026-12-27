@@ -782,6 +782,10 @@ struct MediaIo::Impl
                 }
                 // Not grain.index: the slot of a grain its writer left out still holds an older one.
                 cursor = want;
+                if ((grain.flags & MXL_GRAIN_FLAG_INVALID) != 0 && grain.index == want)
+                {
+                    metrics.inc("input_grains_invalid_total", {});
+                }
                 haveCursor = true;
             }
             else if (status != MXL_ERR_OUT_OF_RANGE_TOO_EARLY && status != MXL_ERR_TIMEOUT && status != MXL_ERR_FLOW_INVALID)

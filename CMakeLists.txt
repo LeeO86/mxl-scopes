@@ -48,6 +48,7 @@ set(SCOPES_WARNINGS -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initi
 # nmos-cpp, so the bit-exact tests run anywhere (IMPLEMENTATION_PLAN.md).
 add_library(scopes-core STATIC
     src/util/logging.cpp
+    src/util/atomicfile.cpp
     src/util/sha1.cpp
     src/util/uuid.cpp
     src/util/httpclient.cpp

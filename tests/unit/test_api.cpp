@@ -73,6 +73,10 @@ TEST_CASE("probes follow the heartbeats and the output flow")
     out.writing = true;
     f.state->setOutput(out);
     CHECK(f.call("GET", "/readyz").status == 200);
+    CHECK(parse(f.call("GET", "/readyz").body).get("timing_trusted").get<bool>());
+    f.state->setTimingTrusted(false);
+    CHECK(f.call("GET", "/readyz").status == 200);
+    CHECK_FALSE(parse(f.call("GET", "/readyz").body).get("timing_trusted").get<bool>());
 }
 
 TEST_CASE("PATCH /api/v1/scope: valid subsets apply and persist, invalid ones change nothing")

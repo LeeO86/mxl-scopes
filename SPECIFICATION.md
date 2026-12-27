@@ -502,7 +502,7 @@ The widget contract of the siblings (platform Appendix B.2; mxl-webrtc-monitor 1
 ### 9.4 Probes
 
 - `/livez`: 200 while the renderer and writer heartbeats are younger than 5 s. Never depends on the registry.
-- `/readyz`: 200 when the writer heartbeat is fresh, the output flow exists and, with a registry address set and `NMOS_ENABLE=true`, the Query API returns the node. An input in `waiting` or `no_signal` does not fail readiness (the output carries the state). The preview does not count.
+- `/readyz`: 200 when the writer heartbeat is fresh, the output flow exists and, with a registry address set and `NMOS_ENABLE=true`, the Query API returned this process's node at least once since the start; before that 503 with `reason` (`writer_stale`, `no_output_flow`, `not_registered`). A registry that goes away later does not change the code: `nmos_registered` in the body (only with a registry address) and `nmos_registry_up` say it. `timing_trusted` is false when CLOCK_TAI is not UTC + 37 s. An input in `waiting` or `no_signal` does not fail readiness (the output carries the state). The preview does not count.
 
 ---
 
@@ -517,6 +517,7 @@ Prefix `mxl_scopes_`.
 | `input_state` | gauge 1 for the state | `state` (`not_routed`, `waiting`, `running`, `holding`, `no_signal`, `format_mismatch`) |
 | `input_grains_total` | counter | grains read (valid, complete) |
 | `input_grains_skipped_total` | counter | grains the reader jumped over because it was behind (§2.2) |
+| `input_grains_invalid_total` | counter | grains read with the invalid flag set; not analysed |
 | `input_resyncs_total` | counter | |
 | `updates_total` | counter | `mode` |
 | `updates_skipped_total` | counter | |
@@ -527,7 +528,7 @@ Prefix `mxl_scopes_`.
 | `analyse_cpu_seconds` | histogram | `mode` (CPU time of the renderer thread in the analyse step, strip workers not included; below `analyse_seconds` when the thread waited for its core) |
 | `render_seconds` | histogram | `mode` (building the trace groups on the renderer thread, §2.3; the writer's patching is not in it) |
 | `output_frames_total` | counter | |
-| `output_frames_late_total` | counter | |
+| `output_frames_late_total` | counter | grains written after their time, and one for every missed grain: do not add it to `output_frames_missed_total`. It rises when the container is held back by its CPU limit or shares busy cores (docs/performance.md) |
 | `output_frames_missed_total` | counter | |
 | `output_flow_restored_total` | counter | the output domain or flow was removed under the running scope and made again (§11) |
 | `luma_min_code`, `luma_max_code`, `luma_mean_code` | gauge | the measurements of §4.7; absent while null |
@@ -535,6 +536,7 @@ Prefix `mxl_scopes_`.
 | `chroma_out_of_range_ratio` | gauge | |
 | `rgb_out_of_gamut_ratio` | gauge (RGB modes) | |
 | `nmos_registry_up` | gauge 0/1 | |
+| `timing_trusted` | gauge 0/1 | CLOCK_TAI was UTC + 37 s at the start |
 | `nmos_activations_total` | counter | |
 | `preview_publish_mode`, `preview_publish_state`, `preview_encoder` | gauge 1 | as mxl-multiviewer |
 | `preview_frames_total` | counter | |
@@ -563,7 +565,9 @@ Startup: validate config (else 78) → state directory → SIMD level → own pr
 | MediaMTX or publish fails | preview `error`, reconnect every 2 s; own child restarts with backoff; not part of readiness |
 | NVENC unavailable | x264, logged once |
 | Requested SIMD level missing | next level below, warning |
-| Registry down | keeps running; `/readyz` 503 with the reason |
+| Registry down | keeps running; `/readyz` stays 200 once the node was registered, `nmos_registered` false |
+| Kernel TAI offset not 37 s | keeps running; log `timing_untrusted`, `timing_trusted` 0 (every grain index is off) |
+| State volume full | the old `config.json` and `routes.json` stay; `state_write_failed` logged; a change by the API answers with an error |
 
 SIGTERM or SIGINT, within `SHUTDOWN_TIMEOUT_S`: stop HTTP, stop the preview (RTSP TEARDOWN), stop the media threads and release the MXL reader and writer, delete the IS-04 resources (node last), stop the own MediaMTX, remove the own output domain when `MXL_CLEANUP_ON_EXIT=true` (only when it has the id of this instance, no other domain below it, and no other process writes a flow in it), exit 143.
 

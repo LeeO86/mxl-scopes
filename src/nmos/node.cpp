@@ -58,6 +58,8 @@ struct NmosNode::Impl
     // The resources are in the model; `ready` follows once the listeners are open too.
     bool modelReady = false;
     std::string error;
+    // The IS-04 version of our node resource, which never changes while the process runs.
+    std::string nodeVersion;
     // Work for the node thread, applied under the model's write lock.
     std::mutex pendingMu;
     struct SubUpdate
@@ -102,7 +104,10 @@ bool NmosNode::registered() const
     }
     auto const url = "http://" + impl_->config.nmosQueryAddress + ":" + std::to_string(impl_->config.nmosQueryPort) + "/x-nmos/query/v1.3/nodes/" +
                      impl_->ids.node;
-    return httpGet(url, 700).status == 200;
+    auto const answer = httpGet(url, 700);
+    // The version is of this start: after an unclean end the registry still has the old record.
+    std::lock_guard lock{impl_->readyMu};
+    return answer.status == 200 && answer.body.find(impl_->nodeVersion) != std::string::npos;
 }
 
 void NmosNode::setOutputFlow(OutputFlow const& flow, std::string const& domainId)
@@ -134,7 +139,7 @@ void NmosNode::restoreRoute(Route const& route)
     }
 #endif
     std::lock_guard lock{impl_->pendingMu};
-    impl_->subscriptions.push_back(Impl::SubUpdate{route.senderId, route.enable && !route.senderId.empty()});
+    impl_->subscriptions.push_back(Impl::SubUpdate{route.senderId, route.enable});
 }
 
 #if !defined(SCOPES_WITH_NMOS)
@@ -212,7 +217,8 @@ void applyFlow(nmos::node_model& model, NmosIds const& ids, OutputFlow const& fl
     }
     else if (currentFlow != flow.flowId)
     {
-        nmos::erase_resource(model.node_resources, us(currentFlow), false);
+        // Forgotten at once: an erased resource that stays is a null in the Node API's list of flows.
+        nmos::erase_resource(model.node_resources, us(currentFlow));
     }
     if (currentFlow == flow.flowId)
     {
@@ -265,7 +271,13 @@ void applyFlow(nmos::node_model& model, NmosIds const& ids, OutputFlow const& fl
             sender.data[U("flow_id")] = value::string(us(flow.flowId));
             sender.data[U("version")] = value::string(nmos::make_version());
         });
+        nmos::modify_resource(model.node_resources, us(ids.source), [&](nmos::resource& source) {
+            source.data[U("grain_rate")] = nmos::make_rational(rate);
+            source.data[U("version")] = value::string(nmos::make_version());
+        });
         nmos::modify_resource(model.connection_resources, us(ids.sender), [&](nmos::resource& connection) {
+            // The constraints name the flow too; with the old one there, a PATCH with the new id is refused.
+            connection.data[U("constraints")][0][U("mxl_flow_id")][U("enum")][0] = value::string(us(flow.flowId));
             for (auto const* key : {U("active"), U("staged")})
             {
                 connection.data[key][U("transport_params")][0][U("mxl_flow_id")] = value::string(us(flow.flowId));
@@ -340,14 +352,20 @@ void NmosNode::start()
                 nmos::experimental::node_implementation()
                     .on_parse_transport_file([](nmos::resource const&, nmos::resource const&, utility::string_t const&, utility::string_t const&,
                                                  slog::base_gate&) -> web::json::value { throw std::runtime_error("MXL does not use a transport file"); })
-                    .on_resolve_auto([](nmos::resource const&, nmos::resource const&, web::json::value& params) {
+                    .on_resolve_auto([](nmos::resource const&, nmos::resource const& connection, web::json::value& params) {
                         if (!params.is_array() || params.size() == 0)
                         {
                             return;
                         }
                         auto& leg = params.at(0);
-                        nmos::details::resolve_auto(leg, U("mxl_domain_id"), [] { return web::json::value::string(U("00000000-0000-0000-0000-000000000000")); });
-                        nmos::details::resolve_auto(leg, U("mxl_flow_id"), [] { return web::json::value::null(); });
+                        // The sender's only choice is the one its constraints name: the flow it writes.
+                        auto const only = [&](utility::string_t const& key, web::json::value fallback) {
+                            auto const& constraint = connection.data.at(U("constraints")).at(0).at(key);
+                            return constraint.has_field(U("enum")) ? constraint.at(U("enum")).at(0) : fallback;
+                        };
+                        nmos::details::resolve_auto(leg, U("mxl_domain_id"),
+                            [&] { return only(U("mxl_domain_id"), web::json::value::string(U("00000000-0000-0000-0000-000000000000"))); });
+                        nmos::details::resolve_auto(leg, U("mxl_flow_id"), [&] { return only(U("mxl_flow_id"), web::json::value::null()); });
                     })
                     .on_set_transportfile([](nmos::resource const&, nmos::resource const&, web::json::value& transportFile) { transportFile = web::json::value::null(); })
                     .on_connection_activated([this](nmos::resource const&, nmos::resource const& connection) {
@@ -388,7 +406,7 @@ void NmosNode::start()
                         }
                         {
                             std::lock_guard lock{impl_->pendingMu};
-                            impl_->subscriptions.push_back(Impl::SubUpdate{next.senderId, next.enable && !next.senderId.empty()});
+                            impl_->subscriptions.push_back(Impl::SubUpdate{next.senderId, next.enable});
                         }
                         logInfo("nmos_activation", {{"enable", next.enable ? "true" : "false"}, {"flow", next.flowId}});
                     });
@@ -407,6 +425,10 @@ void NmosNode::start()
                     node.data[U("label")] = value::string(us(nodeLabel));
                     node.data[U("description")] = value::string(U("MXL scopes"));
                     tagList(node, config.nmosTags);
+                    {
+                        std::lock_guard readyLock{impl_->readyMu};
+                        impl_->nodeVersion = su(node.data.at(U("version")).as_string());
+                    }
                     nmos::insert_resource(nodeModel.node_resources, std::move(node));
 
                     auto device = nmos::make_device(us(ids.device), us(ids.node), {us(ids.sender)}, {us(ids.receiver)}, nodeModel.settings);

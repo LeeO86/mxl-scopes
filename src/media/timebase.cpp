@@ -38,4 +38,12 @@ std::uint64_t taiNowNs()
     }
     return static_cast<std::uint64_t>(ts.tv_sec) * 1000000000ull + static_cast<std::uint64_t>(ts.tv_nsec);
 }
+
+long taiOffsetSeconds()
+{
+    timespec utc{};
+    clock_gettime(CLOCK_REALTIME, &utc);
+    auto const difference = static_cast<std::int64_t>(taiNowNs()) - (static_cast<std::int64_t>(utc.tv_sec) * 1000000000 + utc.tv_nsec);
+    return static_cast<long>((difference + 500000000) / 1000000000);
+}
 } // namespace scopes
