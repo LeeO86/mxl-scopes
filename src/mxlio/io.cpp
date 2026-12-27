@@ -38,8 +38,10 @@ namespace
 constexpr std::uint64_t kGrainWaitNs = 20'000'000;
 // The longest pause between two tries to open a missing domain or flow (the first is 250 ms).
 constexpr int kMaxBackoffMs = 2000;
-// No new grain for this long: the open flow may be a dead copy, look for another one.
-constexpr std::uint64_t kDeadFlowNs = 2'000'000'000;
+// No new grain for this long: the open flow may be a dead copy, look for a live one, this often.
+constexpr std::uint64_t kDeadFlowNs = 1'000'000'000;
+// A copy whose newest grain is younger than this is alive.
+constexpr std::uint64_t kLiveCopyNs = 500'000'000;
 // The first grain read from a flow counts as new only when it is not older than this; a dead flow's
 // last grain must not show as a running input.
 constexpr std::uint64_t kStaleGrainNs = 1'000'000'000;
@@ -101,6 +103,40 @@ std::string readFlowDef(mxlInstance instance, std::string const& flowId)
     }
     buffer.resize(std::strlen(buffer.c_str()));
     return buffer;
+}
+
+// The files of a killed writer stay, so "the directory exists" does not say that the flow is alive. Returns
+// another directory with this domain id whose copy of the flow has a recent grain, or "".
+std::string findLiveCopy(std::string const& root, std::string const& domainId, std::string const& flowId, std::string const& currentDomain)
+{
+    std::string live;
+    for (auto const& domain : scanDomains(root))
+    {
+        std::error_code ec;
+        if (!live.empty() || domain.id != domainId || domain.path == currentDomain ||
+            !std::filesystem::exists(std::filesystem::path(domain.path) / (flowId + ".mxl-flow"), ec))
+        {
+            continue;
+        }
+        auto* instance = mxlCreateInstance(domain.path.c_str(), nullptr);
+        if (instance == nullptr)
+        {
+            continue;
+        }
+        mxlFlowReader reader = nullptr;
+        if (mxlCreateFlowReader(instance, flowId.c_str(), nullptr, &reader) == MXL_STATUS_OK)
+        {
+            mxlFlowInfo info{};
+            if (mxlFlowReaderGetInfo(reader, &info) == MXL_STATUS_OK && info.runtime.headIndex != MXL_UNDEFINED_INDEX &&
+                mxlIndexToTimestamp(&info.config.common.grainRate, info.runtime.headIndex) + kLiveCopyNs > mxlGetTime())
+            {
+                live = domain.path;
+            }
+            mxlReleaseFlowReader(instance, reader);
+        }
+        mxlDestroyInstance(instance);
+    }
+    return live;
 }
 
 // True when a process has a flow of this domain open for writing: MXL writers hold a shared lock
@@ -352,8 +388,8 @@ struct MediaIo::Impl
         bool newReader = false;
         // When the open flow last gave a new grain, valid or not (or was opened, or looked for elsewhere).
         std::uint64_t lastSign = 0;
-        // The directory of a copy of the flow that gave no grains.
-        std::string deadPath;
+        // The directory of the copy of the flow found alive, when several have the routed domain id.
+        std::string livePath;
         // Lines of one grain (half the frame for an interlaced flow) and grains per update.
         int grainRows = 0;
         int fields = 1;
@@ -516,7 +552,7 @@ struct MediaIo::Impl
                 openRoute = route;
                 firstRoute = false;
                 backoff = 250;
-                deadPath.clear();
+                livePath.clear();
                 view = InputView{.grains = view.grains, .resyncs = view.resyncs};
                 view.route = route;
                 haveGrain = false;
@@ -568,10 +604,22 @@ struct MediaIo::Impl
                 wait(backoff);
                 backoff = std::min(kMaxBackoffMs, backoff * 2);
             };
+            // True when another directory with the same domain id has the live flow (a mirror and its origin,
+            // when a source moves to or from this host): the next resolveDomain() takes it.
+            auto const lookForCopy = [&] {
+                auto const live = findLiveCopy(config.scanPath, route.domainId, route.flowId, openDomainPath);
+                if (live.empty())
+                {
+                    return false;
+                }
+                logInfo("input_other_domain", {{"flow", route.flowId}, {"left", openDomainPath}, {"next", live}});
+                livePath = live;
+                return true;
+            };
             // The domain scan reads every domain_def.json: only while no reader is open.
             if (reader == nullptr)
             {
-                auto const domain = resolveDomain(config.scanPath, route.domainId, route.flowId, deadPath);
+                auto const domain = resolveDomain(config.scanPath, route.domainId, route.flowId, livePath);
                 if (!domain)
                 {
                     closeAll();
@@ -598,6 +646,7 @@ struct MediaIo::Impl
                 if (mxlCreateFlowReader(instance, route.flowId.c_str(), nullptr, &reader) != MXL_STATUS_OK)
                 {
                     reader = nullptr;
+                    lookForCopy();
                     toWaiting("flow_not_found");
                     continue;
                 }
@@ -757,13 +806,9 @@ struct MediaIo::Impl
             }
             else if (now > lastSign + kDeadFlowNs)
             {
-                // The files of a killed writer stay. The live flow may be in another directory with the
-                // same domain id (a mirror and its origin, when a source moves to or from this host).
                 lastSign = now;
-                if (auto const other = resolveDomain(config.scanPath, route.domainId, route.flowId, openDomainPath); other && other->path != openDomainPath)
+                if (lookForCopy())
                 {
-                    logInfo("input_other_domain", {{"flow", route.flowId}, {"left", openDomainPath}, {"next", other->path}});
-                    deadPath = openDomainPath;
                     closeAll();
                     continue;
                 }

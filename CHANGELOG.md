@@ -5,7 +5,7 @@
 ### Fixed
 
 - **An input stayed on NO SIGNAL for ever** after its flow was replaced by one with a lower grain rate (for example 50p to 25p): the scope waited for a grain number that only the old flow would have reached.
-- **The same when the flow went on in another directory with the same domain id** (a mirror and its origin, when a source moves to or from the host) while the files of the killed writer stayed: after 2 s without a grain the scope now looks for the flow in the other directory (log `input_other_domain`). When several directories have the domain id, the one that has the flow is used, then the original before a mirror.
+- **The same when the flow went on in another directory with the same domain id** (a mirror and its origin, when a source moves to or from the host) while the files of the killed writer stayed: after 1 s without a grain the scope now looks once a second for another copy of the flow and takes it when its newest grain is younger than 500 ms (log `input_other_domain`). When several directories have the domain id, the one that has the flow is used, then the original before a mirror.
 - The last picture of a flow whose writer is long gone no longer shows as a running input for `SCOPES_HOLD_MS` after a route or a restart.
 - A source that appears after a long time is shown within 3 s (the longest pause between two tries is 2 s, was 5 s).
 - **A stopping scope removed the output domain of its replacement.** With `MXL_CLEANUP_ON_EXIT=true` and two scopes with the same ids for a moment (the new one started before the old one had ended), the old one deleted the domain the new one was writing into. The domain now stays while another process writes a flow in it (log `domain_cleanup_skipped`).

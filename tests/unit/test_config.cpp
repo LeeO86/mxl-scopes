@@ -234,9 +234,9 @@ TEST_CASE("a mirror with the id of its origin: the domain that has the flow wins
     CHECK(resolveDomain(root.string(), id, flow)->path == (root / "c-mirror").string());
     fs::create_directories(root / "b-origin" / (flow + ".mxl-flow"));
     CHECK(resolveDomain(root.string(), id, flow)->path == (root / "b-origin").string());
-    // The origin's copy gave no grains: the mirror's goes first, and the other way round.
-    CHECK(resolveDomain(root.string(), id, flow, (root / "b-origin").string())->path == (root / "c-mirror").string());
-    CHECK(resolveDomain(root.string(), id, flow, (root / "c-mirror").string())->path == (root / "b-origin").string());
+    // The reader found the flow alive in the mirror; that only counts while the flow is there.
+    CHECK(resolveDomain(root.string(), id, flow, (root / "c-mirror").string())->path == (root / "c-mirror").string());
+    CHECK(resolveDomain(root.string(), id, flow, (root / "a-mirror").string())->path == (root / "b-origin").string());
     CHECK_FALSE(resolveDomain(root.string(), "22222222-2222-2222-2222-222222222222", flow).has_value());
     fs::remove_all(root);
 }

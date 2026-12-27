@@ -94,7 +94,7 @@ std::vector<DomainInfo> scanDomains(std::string const& root)
     return out;
 }
 
-std::optional<DomainInfo> resolveDomain(std::string const& root, std::string const& id, std::string const& flowId, std::string const& deadPath)
+std::optional<DomainInfo> resolveDomain(std::string const& root, std::string const& id, std::string const& flowId, std::string const& livePath)
 {
     std::optional<DomainInfo> best;
     int bestRank = -1;
@@ -106,8 +106,7 @@ std::optional<DomainInfo> resolveDomain(std::string const& root, std::string con
         }
         std::error_code ec;
         bool const hasFlow = !flowId.empty() && std::filesystem::exists(std::filesystem::path(domain.path) / (flowId + ".mxl-flow"), ec);
-        bool const alive = hasFlow && domain.path != deadPath;
-        int const rank = (alive ? 4 : 0) + (hasFlow ? 2 : 0) + (domain.mirror ? 0 : 1);
+        int const rank = (hasFlow ? 4 : 0) + (domain.path == livePath ? 2 : 0) + (domain.mirror ? 0 : 1);
         if (rank > bestRank)
         {
             best = domain;

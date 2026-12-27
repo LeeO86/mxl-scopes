@@ -107,6 +107,11 @@ def metric(name):
     return sum(float(line.rsplit(" ", 1)[1]) for line in http("/metrics").splitlines() if line.split("{")[0].split(" ")[0] == "mxl_scopes_" + name)
 
 
+def switches():
+    with open(work + "/scopes.log") as text:
+        return text.read().count("input_other_domain")
+
+
 def route(enable, domain_id=DOMAIN_ID, flow=VIDEO):
     receiver = json.loads(http("/api/v1/info"))["receiver_id"]
     http(f"/x-nmos/connection/v1.2/single/receivers/{receiver}/staged", json.dumps({
@@ -260,6 +265,38 @@ def moved_from_mirror(writer, hold_ms):
     return NEW_Y
 
 
+def there_and_back(writer, hold_ms):
+    """To the mirror and back to the origin, where the files of the first writer still are."""
+    moved_to_mirror(writer, hold_ms)
+    if wait_for(lambda: shows(NEW_Y), LIMIT_S) is None:
+        raise AssertionError("the mirror is not shown")
+    end(writers[-1])
+    time.sleep(hold_ms / 1000 + 3)
+    if state() != "no_signal" or trace(NEW_Y):
+        raise AssertionError(f"no flow is alive, but state {state()}")
+    write(OLD_Y)
+    return OLD_Y
+
+
+def two_dead(writer, hold_ms):
+    """Dead files in both directories: NO SIGNAL without a break and no swapping, then the mirror starts again."""
+    make_domain(other, DOMAIN_ID, mirror=True)
+    second = write(OLD_Y, domain=other)
+    time.sleep(0.5)
+    end(writer)
+    end(second)
+    time.sleep(hold_ms / 1000 + 1.5)
+    swaps = switches()
+    until = time.monotonic() + 5
+    while time.monotonic() < until:
+        if state() != "no_signal" or trace(OLD_Y):
+            raise AssertionError(f"both flows are dead, but state {state()}, trace {trace(OLD_Y)}")
+    if switches() != swaps:
+        raise AssertionError(f"{switches() - swaps} swaps between two dead copies")
+    write(NEW_Y, domain=other)
+    return NEW_Y
+
+
 def dead_flow(writer, hold_ms):
     """Routed to a flow whose writer was killed long ago: its last picture never shows as a running input."""
     route(False)
@@ -277,7 +314,7 @@ def dead_flow(writer, hold_ms):
 
 
 AT_ONCE = [replaced, replaced_slower, replaced_raster, replaced_interlaced, replaced_after_invalid, renamed, same_activation]
-CASES = [pause, deleted] + AT_ONCE + [refused, killed, domain_gone, domain_gone_long, off_on, other_domain, late_source, moved_to_mirror, moved_from_mirror, dead_flow]
+CASES = [pause, deleted] + AT_ONCE + [refused, killed, domain_gone, domain_gone_long, off_on, other_domain, late_source, moved_to_mirror, moved_from_mirror, there_and_back, two_dead, dead_flow]
 
 
 def stop_writers():
