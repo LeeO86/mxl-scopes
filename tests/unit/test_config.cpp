@@ -3,6 +3,7 @@
 #include "config/config.hpp"
 #include "config/store.hpp"
 #include "domain/scan.hpp"
+#include "util/atomicfile.hpp"
 #include "nmos/ids.hpp"
 #include "util/uuid.hpp"
 
@@ -239,4 +240,24 @@ TEST_CASE("a mirror with the id of its origin: the domain that has the flow wins
     CHECK(resolveDomain(root.string(), id, flow, (root / "a-mirror").string())->path == (root / "b-origin").string());
     CHECK_FALSE(resolveDomain(root.string(), "22222222-2222-2222-2222-222222222222", flow).has_value());
     fs::remove_all(root);
+}
+
+TEST_CASE("a state file that cannot be written keeps its old content")
+{
+    namespace fs = std::filesystem;
+    auto const dir = fs::temp_directory_path() / ("scopes-atomic-" + std::to_string(::getpid()));
+    fs::create_directories(dir);
+    auto const path = (dir / "routes.json").string();
+    auto const content = [&] {
+        std::ifstream in(path);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    CHECK(writeFileAtomic(path, "good"));
+    CHECK(content() == "good");
+    CHECK_FALSE(fs::exists(path + ".tmp"));
+    // The temporary file cannot be made (as on a volume without room).
+    fs::create_directories(path + ".tmp/x");
+    CHECK_FALSE(writeFileAtomic(path, "bad"));
+    CHECK(content() == "good");
+    fs::remove_all(dir);
 }

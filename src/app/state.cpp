@@ -1,5 +1,6 @@
 #include "app/state.hpp"
 
+#include "util/atomicfile.hpp"
 #include "util/jsonutil.hpp"
 #include "util/logging.hpp"
 
@@ -153,6 +154,25 @@ void AppState::setNmosUp(bool up)
 {
     std::lock_guard lock{mutex_};
     nmosUp_ = up;
+    nmosWasUp_ = nmosWasUp_ || up;
+}
+
+bool AppState::nmosWasUp() const
+{
+    std::lock_guard lock{mutex_};
+    return nmosWasUp_;
+}
+
+void AppState::setTimingTrusted(bool trusted)
+{
+    std::lock_guard lock{mutex_};
+    timingTrusted_ = trusted;
+}
+
+bool AppState::timingTrusted() const
+{
+    std::lock_guard lock{mutex_};
+    return timingTrusted_;
 }
 
 bool AppState::nmosUp() const
@@ -215,21 +235,9 @@ bool saveRoute(std::string const& stateDir, Route const& route)
 {
     std::error_code ec;
     std::filesystem::create_directories(stateDir, ec);
-    auto const path = std::filesystem::path(stateDir) / "routes.json";
-    auto const tmp = path.string() + ".tmp";
-    {
-        std::ofstream out(tmp, std::ios::trunc);
-        if (!out)
-        {
-            return false;
-        }
-        out << routeJson(route) << "\n";
-        if (!out.flush())
-        {
-            return false;
-        }
-    }
-    std::filesystem::rename(tmp, path, ec);
-    return !ec;
+    // An activation (NMOS thread) and an import (HTTP thread) can meet: one after the other.
+    static std::mutex order;
+    std::lock_guard lock{order};
+    return writeFileAtomic((std::filesystem::path(stateDir) / "routes.json").string(), routeJson(route) + "\n");
 }
 } // namespace scopes

@@ -10,7 +10,7 @@
 # 8279, 9090, 3000). The registry's mDNS responder cannot be switched off: it announces itself on
 # the local network, so run the demo on a machine of its own, not next to production nodes.
 services:
-  # The platform's registry image (mxl-poc-platform versions.yml).
+  # nmos-cpp registry.
   registry:
     image: docker.io/gemini2350/nmos-cpp-registry:sha-53481ff@sha256:3c2fa0793ce336e4176487878758efcbd5c61414c5b90433f3758851615f1c91
     network_mode: host
@@ -22,7 +22,7 @@ services:
 
   # 75 % colour bars, 1080p50, from the scope image's test pattern writer.
   writer:
-    image: ${SCOPES_IMAGE:-ghcr.io/leeo86/mxl-scopes:1.3.0}
+    image: ${SCOPES_IMAGE:-ghcr.io/leeo86/mxl-scopes:1.4.0}
     network_mode: host
     user: "1000:1000"
     volumes:
@@ -36,7 +36,7 @@ services:
           --pattern bars75 --width 1920 --height 1080 --rate 50 --label "Demo bars"
 
   scopes:
-    image: ${SCOPES_IMAGE:-ghcr.io/leeo86/mxl-scopes:1.3.0}
+    image: ${SCOPES_IMAGE:-ghcr.io/leeo86/mxl-scopes:1.4.0}
     network_mode: host
     user: "1000:1000"
     depends_on: [registry, writer]

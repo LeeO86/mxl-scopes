@@ -1,5 +1,6 @@
 #include "app/state.hpp"
 #include "config/store.hpp"
+#include "media/timebase.hpp"
 #include "mxlio/io.hpp"
 #include "nmos/node.hpp"
 #include "ops/api.hpp"
@@ -119,7 +120,7 @@ int main(int argc, char** argv)
         metrics.set("nmos_registry_up", {}, 0);
         metrics.inc("nmos_activations_total", {}, 0);
         for (char const* name : {"updates_skipped_total", "updates_torn_total", "output_frames_total", "output_frames_late_total", "output_frames_missed_total",
-                 "input_grains_total", "input_grains_skipped_total", "input_resyncs_total", "accumulate_dropped_total", "output_flow_restored_total"})
+                 "input_grains_total", "input_grains_skipped_total", "input_grains_invalid_total", "input_resyncs_total", "accumulate_dropped_total", "output_flow_restored_total"})
         {
             metrics.inc(name, {}, 0);
         }
@@ -127,6 +128,14 @@ int main(int argc, char** argv)
 
         scopes::AppState state(config.display);
         state.setOutputSettings(scopes::outputSettingsOf(config));
+        // MXL time is TAI: with a wrong kernel offset every grain index is off. It is reported, and the start goes on.
+        auto const taiOffset = scopes::taiOffsetSeconds();
+        state.setTimingTrusted(taiOffset == scopes::kTaiUtcOffsetS);
+        if (!state.timingTrusted())
+        {
+            scopes::logError("timing_untrusted", {{"tai_offset_s", std::to_string(taiOffset)}, {"expected_s", std::to_string(scopes::kTaiUtcOffsetS)}});
+        }
+        metrics.set("timing_trusted", {}, state.timingTrusted() ? 1 : 0);
         if (auto const restored = scopes::loadRoute(config.stateDir))
         {
             state.setRoute(*restored);

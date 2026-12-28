@@ -162,6 +162,9 @@ jobs:
       - name: Integration (the output domain is removed or shared)
         run: LD_LIBRARY_PATH=/opt/mxl/lib python3 tests/integration/output_domain.py build/mxl-scopes build/mxl-scopes-sample
 
+      - name: Integration (readiness, IS-04 against IS-05)
+        run: LD_LIBRARY_PATH=/opt/mxl/lib python3 tests/integration/nmos_state.py build/mxl-scopes
+
       - name: Preview (MediaMTX release binary)
         run: |
           curl -fsSL -o /tmp/mediamtx.tgz https://github.com/bluenviron/mediamtx/releases/download/v1.20.1/mediamtx_v1.20.1_linux_amd64.tar.gz

@@ -11,4 +11,8 @@ std::uint64_t indexToTimestamp(std::int64_t rateNumerator, std::int64_t rateDeno
 
 // CLOCK_TAI (as mxlGetTime), CLOCK_REALTIME when the kernel has no TAI clock.
 std::uint64_t taiNowNs();
+
+// CLOCK_TAI minus UTC in whole seconds: 37 on a host whose kernel knows the offset, 0 where it was never set.
+long taiOffsetSeconds();
+constexpr long kTaiUtcOffsetS = 37;
 } // namespace scopes

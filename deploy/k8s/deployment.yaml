@@ -2,7 +2,7 @@
 # and a writable /config, no hostIPC. Pin the image by a released tag (and by digest on the
 # platform). Adapted from mxl-audio-mixer deploy/k8s/deployment.yaml (MIT, same author).
 # Resources (docs/performance.md "M4"): one 1080p50 scope at the default 25 Hz takes 0.10-0.26
-# core on the platform's i9 (0.23-0.55 on the lab's Skylake-SP, preview on), so 500m requested
+# core on the platform's desktop CPU (0.23-0.55 on a Skylake-SP server, preview on), so 500m requested
 # and 2 cores as the limit (every frame, a key, SCOPES_THREADS=2). Memory: 63-116 MB RSS on the
 # platform without the preview; in the lab 80-160 MB anonymous plus the shared MXL grains it maps
 # (its own output ring, 55-140 MB, is charged to it; the input ring is the writer's), plus about
@@ -36,7 +36,7 @@ spec:
         supplementalGroups: [1000]
       containers:
         - name: scopes
-          image: ghcr.io/leeo86/mxl-scopes:1.3.0
+          image: ghcr.io/leeo86/mxl-scopes:1.4.0
           imagePullPolicy: IfNotPresent
           ports:
             - name: web

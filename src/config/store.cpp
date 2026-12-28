@@ -1,8 +1,8 @@
 #include "config/store.hpp"
 
+#include "util/atomicfile.hpp"
 #include "util/jsonutil.hpp"
 
-#include <cstdio>
 #include <fstream>
 
 namespace scopes
@@ -42,22 +42,9 @@ void writeFlatFile(std::string const& path, std::map<std::string, std::string> c
     {
         obj[key] = picojson::value(value);
     }
-    auto const tmp = path + ".tmp";
+    if (!writeFileAtomic(path, picojson::value(obj).serialize(true)))
     {
-        std::ofstream out(tmp, std::ios::trunc);
-        if (!out)
-        {
-            throw ConfigError("cannot write config file " + path);
-        }
-        out << picojson::value(obj).serialize(true);
-        if (!out.flush())
-        {
-            throw ConfigError("cannot write config file " + path);
-        }
-    }
-    if (std::rename(tmp.c_str(), path.c_str()) != 0)
-    {
-        throw ConfigError("cannot replace config file " + path);
+        throw ConfigError("cannot write config file " + path);
     }
 }
 } // namespace

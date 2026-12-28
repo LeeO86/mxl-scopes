@@ -80,8 +80,8 @@ The upgrade from 1.0.0 is in place. The flow ids, NMOS ids, ports, settings and 
 ### Resources
 
 CPU per scope, at 25 Hz:
-- Platform (i9, 1.0.0, no preview): `luma` 0.10 core, YCbCr parade 0.16, RGB parade 0.19, RGB overlay 0.26, YCbCr overlay 0.18; `luma` with a key 0.17.
-- The x264 preview adds about 0.15 core in the lab (Skylake-SP; expect less on the i9), 0.08 with NVENC.
+- Test production (desktop CPU, 1.0.0, no preview): `luma` 0.10 core, YCbCr parade 0.16, RGB parade 0.19, RGB overlay 0.26, YCbCr overlay 0.18; `luma` with a key 0.17.
+- The x264 preview adds about 0.15 core in the lab (Skylake-SP; expect less on a desktop CPU), 0.08 with NVENC.
 
 Memory:
 - Platform: 63–116 MB RSS per scope.
@@ -107,14 +107,14 @@ Details in `docs/performance.md` "M3" and "M4".
   - re-run after the review fixes: 0 late and 0 missed for luma, 1 late (start-up) and 0 missed for RGB parade with a key, no skipped ticks.
 - **AMWA:** every result Pass, or listed with its reason in `tests/nmos/amwa-expected-off.json`. CI runs without DNS-SD, so IS-04 registration and heartbeats are not covered by AMWA (only against the stub registry in `tests/integration/scope.sh`).
 
-### Platform checks done on 1.0.0 (thank you)
+### Checks done on 1.0.0 in a test production
 
-- The keyed scope over a picture works on test-all with multiviewer 1.4.6 (CUDA): compose 1.56 ms, 0 late and 0 missed.
+- The keyed scope over a picture works in a test production with multiviewer 1.4.6 (CUDA): compose 1.56 ms, 0 late and 0 missed.
 - The CPU and RSS figures per mode above.
 
 ## Known limits
 
-- **Multiviewer 1.4.4 CPU backend:** it does not key a v210a tile over the tiles below it. Use the CUDA backend, as on test-all with 1.4.6.
+- **Multiviewer 1.4.4 CPU backend:** it does not key a v210a tile over the tiles below it. Use the CUDA backend, as in that test with 1.4.6.
 - **RGB parade every frame** stays above the §13 "< 0.4 core" (accepted as deviation 25). `SCOPES_THREADS=2` brings an update under 8 ms, but does not lower the CPU.
 - **Two-scope soak:** the scope with a key and the preview used 0.65 core on one core. Give such a scope more than one core: the 2-CPU limit of the example does.
 - **Browser support:** headless browsers without H.264 fall back to the snapshot. Chrome, Edge, Firefox and Safari play the stream.

@@ -111,7 +111,7 @@ See SPECIFICATION §15:
 
 ### CPU
 
-Measured on the lab host: a Skylake-SP Xeon Gold 6136 using AVX2. The platform's i9-9900K is expected to be lower. Input was a camera clip at 1080p50, output 1080p50, preview off. Figures are cores per process (all threads), at 25 Hz / every frame. Details are in `docs/performance.md`.
+Measured on the lab host: a Skylake-SP Xeon Gold 6136 using AVX2. A desktop CPU is expected to be lower. Input was a camera clip at 1080p50, output 1080p50, preview off. Figures are cores per process (all threads), at 25 Hz / every frame. Details are in `docs/performance.md`.
 
 | Mode | 1 thread | 2 threads (`SCOPES_THREADS=2`) |
 | --- | --- | --- |
@@ -130,7 +130,7 @@ Measured on the lab host: a Skylake-SP Xeon Gold 6136 using AVX2. The platform's
 - **The key does not work in multiviewer 1.4.4 on the CPU backend.** A v210a scope tile over a picture tile does not show the picture through the key: that backend blends a tile's key into the tile itself and copies the tile opaque onto the canvas. The scope's v210a output is correct (key samples were checked in the integration test and in the lab). This needs a fix in the multiviewer; the CUDA backend was not tried.
 - **RGB parade every frame is above the §13 target:** 0.64–0.68 core against "< 0.4". The maintainer accepted this as deviation 25. The default of 25 Hz takes 0.37–0.39 core.
 - **No WebRTC preview or `scope` widget yet** (M3). The web page shows a PNG snapshot twice a second.
-- **Not yet measured on the desktop class** (the platform's i9).
+- **Not yet measured on the desktop class**.
 
 ## Please report back
 

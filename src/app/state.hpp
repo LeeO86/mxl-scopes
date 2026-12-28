@@ -127,6 +127,10 @@ public:
     [[nodiscard]] std::uint64_t writerBeat() const;
     void setNmosUp(bool up);
     [[nodiscard]] bool nmosUp() const;
+    // True once the node was registered, until the process ends (/readyz, §9.4).
+    [[nodiscard]] bool nmosWasUp() const;
+    void setTimingTrusted(bool trusted);
+    [[nodiscard]] bool timingTrusted() const;
 
 private:
     mutable std::mutex mutex_;
@@ -142,6 +146,8 @@ private:
     std::uint64_t rendererBeat_ = 0;
     std::uint64_t writerBeat_ = 0;
     bool nmosUp_ = false;
+    bool nmosWasUp_ = false;
+    bool timingTrusted_ = true;
 };
 
 // routes.json in the state directory (§6): {"routes":[{"input":1,"video":true,...}]}.

@@ -122,9 +122,9 @@ Lab host as in M2, the camera clip as 1080p50, the scope on one core with its ow
 
 ## M4 (2026-10-23)
 
-### The test platform (i9-9900K hosts, AVX2), scopes 1.0.0
+### A test production (desktop CPU, AVX2), scopes 1.0.0
 
-Measured by the platform on test-all, 1080p50 input, 25 Hz, no preview (1.0.0 has none):
+Measured in a test production, 1080p50 input, 25 Hz, no preview (1.0.0 has none):
 
 | Mode | CPU (core) | RSS |
 | --- | --- | --- |
@@ -135,7 +135,7 @@ Measured by the platform on test-all, 1080p50 input, 25 Hz, no preview (1.0.0 ha
 | `ycbcr-overlay` | 0.18 | 114 MB |
 | `luma` with `SCOPES_OUTPUT_KEY=true` (v210a) | 0.17 | — |
 
-Keyed scope over a picture (the M2 exit check), 06:24–06:29Z: multiviewer 1.4.6 on CUDA, the scope's v210a tile (scale fill, on top) over a player tile. The picture shows through the key, with the trace and graticule over it (seen by the maintainer). Multiviewer compose 1.56 ms (1.54 unkeyed); 0 late and 0 missed on both.
+Keyed scope over a picture (the M2 exit check): multiviewer 1.4.6 on CUDA, the scope's v210a tile (scale fill, on top) over a player tile. The picture shows through the key, with the trace and graticule over it (seen by the maintainer). Multiviewer compose 1.56 ms (1.54 unkeyed); 0 late and 0 missed on both.
 
 The platform host is about twice as fast per update as the lab's Skylake-SP at its idle clock (luma 0.10 against 0.23 core).
 
@@ -305,3 +305,16 @@ The 8-bit spread (each hit over the 4 codes of its step, §4.4 step 0), the per-
 The vectorscope's cut at the hue ring (second correction round) makes it a little faster, as the corners are no longer drawn: AVX2, one thread, total ms before → after: 1× scene 5.19 → 4.80, 1× random 8.07 → 7.50, 5× scene 9.33 → 8.17, 5× random 9.78 → 8.78. The waveforms are unchanged.
 
 The picture (platform's measures on the luma waveform of the 8-bit test picture): rows brighter than 1.25× their neighbours / darker than 0.8× 92/234 → 75/116, row p99 8.57 → 1.84 (1.3.0: 214/638, 11.1), columns p99 1.07 → 1.05; downscaled 2×2 rows 60/103 → 39/80. The mean brightness of lit pixels is lower (138 → 106): a hit is spread over 4 rows.
+
+## Late and missed output grains (2026-12-27)
+
+1.4.0 in a container, one 1080p50 input, about 66 s per run:
+
+| CPU limit | Load | late | missed | throttled periods |
+| --- | --- | --- | --- | --- |
+| 2 | luma; RGB overlay with key, every frame, WebRTC preview | 0 | 0 | not read |
+| 1 | RGB parade, WebRTC preview | 0 | 0 | not read |
+| 0.5 | luma, no preview | 2 | 1 | 10, all in the start phase |
+| 0.5 | luma, WebRTC preview | 13 | 2 | 175 |
+
+In 3319 grains the last one is about 0.4 %. 20 mode changes, 10 format changes and 10 rate changes at 2 CPUs gave no late or missed grain. So a small steady share of late grains says that the container is held back by its CPU limit (`container_cpu_cfs_throttled_periods_total`), and a higher limit is the cure. Every missed grain counts in `output_frames_late_total` too: an alert uses one of the two counters, not the sum. A host without a limit whose cores are all busy was not measured.

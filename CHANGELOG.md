@@ -19,10 +19,24 @@
 - A start with `WEB_PORT` or `NMOS_PORT` in use could crash instead of ending with 75.
 - The check at the start that `NMOS_PORT` is really ours waits up to 10 s (was about 3 s) on a busy host, and ends at once when another node answers there.
 - `input_grains_skipped_total` missed some grains when the writer of the input left out grains.
+- **NMOS after a change of the output format or rate**: the list of flows had an empty entry, the source kept the old rate, and the sender's constraints still named the old flow.
+- NMOS: `auto` in a PATCH on the sender gave an empty flow and a zero domain; it now gives the flow the scope writes.
+- NMOS: a receiver that was enabled without a sender id was active on IS-05 and not on IS-04.
+- `config.json` and `routes.json` are synced to disk before they replace the old file, so a power cut leaves the old or the new content. A failed write is logged (`state_write_failed`) and leaves no temporary file.
+
+### Changed
+
+- **`/readyz` no longer turns to 503 when the NMOS registry goes away.** It is 503 until the node was registered once, then the registry does not count any more. The answer has a new field `nmos_registered`; the metric `mxl_scopes_nmos_registry_up` shows the same.
+
+### Added
+
+- The start checks the kernel's TAI offset (37 s). When it is wrong, every grain index is off: log `timing_untrusted`, `timing_trusted` in `/readyz` and metric `mxl_scopes_timing_trusted` 0. The scope runs all the same.
+- Metric `mxl_scopes_input_grains_invalid_total`: grains the writer of the input marked as invalid (they are not analysed).
+- README: what an instance writes and needs (flows, shared memory, labels, state files, delay). New [docs/contract-conformance.md](docs/contract-conformance.md).
 
 ## 1.4.0 (2026-12-02)
 
-Fixes and features from test users comparing the scope with a reference waveform monitor on 8-bit content in 10-bit SDI/ST 2110 (luma codes on multiples of 4).
+Fixes and features from comparing the scope with a reference waveform monitor on 8-bit content in 10-bit SDI/ST 2110 (luma codes on multiples of 4).
 
 ### Fixed
 
@@ -74,7 +88,7 @@ M3 and M4 of IMPLEMENTATION_PLAN.md in one release (the maintainer's decision of
 - AMWA nmos-testing IS-04-01, IS-05-01, IS-05-02 and BCP-007-03-01 in CI (`tests/nmos/amwa.sh`), every non-Pass result listed with its reason. Fix: the receiver's IS-04 `caps` keep `media_types` (BCP-007-03-01 test_07 failed before).
 - Standard process metrics on `/metrics`: `process_cpu_seconds_total`, `process_resident_memory_bytes`, `process_start_time_seconds`, `process_open_fds`.
 - `deploy/k8s/deployment.yaml`, `deploy/grafana/mxl-scopes.json` with provisioning and a Prometheus config, `docker/docker-compose.demo.yaml`.
-- RSS per mode measured; the 1 h soak with two instances on one node; the platform's numbers (keyed scope over a picture on multiviewer 1.4.6, CPU and RSS per mode on the i9) in `docs/performance.md`.
+- RSS per mode measured; the 1 h soak with two instances on one node; the platform's numbers (keyed scope over a picture on multiviewer 1.4.6, CPU and RSS per mode on a desktop CPU) in `docs/performance.md`.
 - `docs/cuda-design.md`: the design of a CUDA backend.
 
 ### M3 (2026-10-23)
