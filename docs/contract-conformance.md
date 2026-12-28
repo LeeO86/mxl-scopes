@@ -80,7 +80,7 @@ How mxl-scopes meets the contract for MXL media functions. Status: met, gap, or 
 | HLT-1 | met | Only the heartbeats of the renderer and the writer count. |
 | HLT-2 | met | `tests/integration/nmos_state.py`, `tests/unit/test_api.cpp`. "Registered" means that the Query API has returned the node of this process, not an old record. |
 | HLT-3 | met | The input is not part of it. |
-| HLT-4 | met | `tests/unit/test_http.cpp` "a WebSocket client that stops reading does not stall the server". Not measured under full CPU load. |
+| HLT-4 | met | `tests/unit/test_http.cpp` "a WebSocket client that stops reading does not stall the server" and "many idle connections"; tested with 1200 idle clients. Not measured under full CPU load. |
 | HLT-5 | not applicable | The start takes less than a second. |
 | HLT-6 | met | README "Exit codes"; 75, 78 and 143 tested with the image. |
 | SHD-1 | met | 143 after 0.4 s in the lab: media stopped, node deleted, then the domain removed. `tests/integration/scope.sh`. |
