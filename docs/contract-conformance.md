@@ -31,7 +31,7 @@ How mxl-scopes meets the contract for MXL media functions. Status: met, gap, or 
 | MXL-9 | met | `MXL_HISTORY_DURATION_NS`, default 200 ms. |
 | MXL-10 | met | README "What an instance writes and needs". |
 | MXL-11 | not applicable | No audio. The video writer gives 1, and it commits one grain at a time (`src/mxlio/io.cpp`). |
-| MXL-12 | met | `tests/integration/reopen.py`: 21 cases, the new picture within 3 s; also with a long hold time and with `SCOPES_ACCUMULATE=all`. A mirror and its origin with the same domain id, one or both of them dead, are part of it. |
+| MXL-12 | met | `tests/integration/reopen.py`: 23 cases, the new picture within 3 s; also with a long hold time and with `SCOPES_ACCUMULATE=all`. A mirror and its origin with the same domain id, one or both of them dead, are part of it. |
 | MXL-13 | met | `input_grains_skipped_total`, `input_grains_invalid_total`, `input_resyncs_total`. |
 | MXL-14 | met | `SCOPES_INPUT_OFFSET_GRAINS`. |
 | MXL-15 | met | Commit in `docker/Dockerfile` and `.github/workflows/ci.yaml`. |
