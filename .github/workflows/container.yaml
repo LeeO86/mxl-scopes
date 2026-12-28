@@ -15,7 +15,16 @@ env:
   IMAGE_NAME: ${{ github.repository }}
 
 jobs:
+  # A release image is only built from a commit that passes every unit and integration test.
+  tests:
+    if: startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/ci.yaml
+    permissions:
+      contents: read
+
   build-and-push:
+    needs: tests
+    if: ${{ !cancelled() && (needs.tests.result == 'success' || (needs.tests.result == 'skipped' && !startsWith(github.ref, 'refs/tags/'))) }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -72,8 +81,6 @@ jobs:
           images: ${{ steps.image.outputs.name }}
           tags: |
             type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
             type=raw,value=nightly-dev,enable=${{ !startsWith(github.ref, 'refs/tags/') }}
             type=sha,prefix=git-
           flavor: |
@@ -99,7 +106,7 @@ jobs:
           cache-to: type=gha,mode=max
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: ${{ !cancelled() && needs.build-and-push.result == 'success' && startsWith(github.ref, 'refs/tags/v') }}
     needs: build-and-push
     runs-on: ubuntu-24.04
     permissions:

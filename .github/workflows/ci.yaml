@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # container.yaml runs these tests for a version tag before it builds the image.
+  workflow_call:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -164,6 +166,9 @@ jobs:
 
       - name: Integration (readiness, IS-04 against IS-05)
         run: LD_LIBRARY_PATH=/opt/mxl/lib python3 tests/integration/nmos_state.py build/mxl-scopes
+
+      - name: Integration (the sender switched on and off by IS-05)
+        run: LD_LIBRARY_PATH=/opt/mxl/lib python3 tests/integration/sender_enable.py build/mxl-scopes build/mxl-scopes-sample
 
       - name: Preview (MediaMTX release binary)
         run: |
