@@ -1,5 +1,25 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+
+- **An input stayed on NO SIGNAL for ever** after its flow was replaced by one with a lower grain rate (for example 50p to 25p): the scope waited for a grain number that only the old flow would have reached.
+- **The same when the flow went on in another directory with the same domain id** (a mirror and its origin, when a source moves to or from the host) while the files of the killed writer stayed: after 1 s without a grain the scope now looks once a second for another copy of the flow and takes it when its newest grain is younger than 500 ms (log `input_other_domain`). When several directories have the domain id, the one that has the flow is used, then the original before a mirror.
+- The last picture of a flow whose writer is long gone no longer shows as a running input for `SCOPES_HOLD_MS` after a route or a restart.
+- A source that appears after a long time is shown within 3 s (the longest pause between two tries is 2 s, was 5 s).
+- **A stopping scope removed the output domain of its replacement.** With `MXL_CLEANUP_ON_EXIT=true` and two scopes with the same ids for a moment (the new one started before the old one had ended), the old one deleted the domain the new one was writing into. The domain now stays while another process writes a flow in it (log `domain_cleanup_skipped`).
+- **The output domain came back only when the output flow was open.** When it was removed in the moment the output format changed, or before the flow was made, the scope never created it again; and when only `domain_def.json` was removed, nobody noticed (new log `output_domain_lost`).
+- The output domain is removed at the end only when its `domain_def.json` has the id of this instance (whatever its label) and no other domain is below it. In a directory with another id no left-over flows are cleaned up.
+- Flow files that were copied by another tool (nobody writes them) were opened about 50 times a second, each time with a log line. They are now opened again every 2 s, and at once when they are replaced.
+- **A request with very deep JSON could end the process.** JSON with more than 64 nested levels is now refused (400).
+- Many idle connections to the web port could keep the probes from answering. The web port keeps at most 256 connections and closes the quietest one for a new one. The NMOS port has no such limit.
+- **A left-over directory of the output flow stopped the output for good.** When `<flow id>.mxl-flow` was there without its `data` file (two scopes with the same ids ending and starting in the same moment, or a killed process), the scope never became ready. It now removes that directory, only in a domain with its own id that nobody writes in (log `output_flow_leftover_removed`).
+- Two scopes with the same ids replaced each other's flow about once a second after someone had removed it. A scope whose flow file was replaced no longer deletes the new one.
+- A start with `WEB_PORT` or `NMOS_PORT` in use could crash instead of ending with 75.
+- The check at the start that `NMOS_PORT` is really ours waits up to 10 s (was about 3 s) on a busy host, and ends at once when another node answers there.
+- `input_grains_skipped_total` missed some grains when the writer of the input left out grains.
+
 ## 1.4.0 (2026-12-02)
 
 Fixes and features from test users comparing the scope with a reference waveform monitor on 8-bit content in 10-bit SDI/ST 2110 (luma codes on multiples of 4).

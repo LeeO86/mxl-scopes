@@ -52,9 +52,11 @@ int main(int argc, char** argv)
     auto const label = arg(argc, argv, "--label", "Pattern " + pattern);
     // --interlace tff|bff: an interlaced flow; MXL grains are then fields of height/2 lines at
     // twice the grain_rate (FlowParser at 218ddaa). --invalid: every grain is committed with the
-    // invalid flag (a source without signal). --partial: each grain is committed in two halves.
+    // invalid flag (a source without signal). --valid-grains N: only the first N grains are valid.
+    // --partial: each grain is committed in two halves.
     auto const interlace = arg(argc, argv, "--interlace", "");
-    bool const invalid = arg(argc, argv, "--invalid", "0") == "1";
+    bool invalid = arg(argc, argv, "--invalid", "0") == "1";
+    long validGrains = std::stol(arg(argc, argv, "--valid-grains", "-1"));
     bool const partial = arg(argc, argv, "--partial", "0") == "1";
     bool const interlaced = interlace == "tff" || interlace == "bff";
     if (domain.empty() || flow.empty() || !rate || !scopes::knownPattern(pattern) || width < 1 || height < 1 || (!interlace.empty() && !interlaced) ||
@@ -62,7 +64,7 @@ int main(int argc, char** argv)
     {
         std::cerr << "usage: mxl-scopes-writer --domain DIR --flow UUID [--pattern bars75|bars100|ramp|flat|random|camera|scene] [--level CODE]\n"
                      "                         [--width 1920 --height 1080 --rate 50|5994|N/D] [--label TEXT]\n"
-                     "                         [--interlace tff|bff (rate 25 or 2997)] [--invalid 1] [--partial 1]\n";
+                     "                         [--interlace tff|bff (rate 25 or 2997)] [--invalid 1] [--valid-grains N] [--partial 1]\n";
         return 2;
     }
     auto* instance = mxlCreateInstance(domain.c_str(), nullptr);
@@ -93,6 +95,10 @@ int main(int argc, char** argv)
     std::uint64_t index = mxlGetCurrentIndex(&grainRate);
     while (gRun.load())
     {
+        if (validGrains >= 0 && validGrains-- == 0)
+        {
+            invalid = true;
+        }
         auto const now = mxlGetCurrentIndex(&grainRate);
         if (now > index)
         {

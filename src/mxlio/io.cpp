@@ -24,8 +24,12 @@
 #include <fstream>
 #include <thread>
 #include <tuple>
+#include <utility>
 
+#include <fcntl.h>
+#include <sys/file.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 namespace scopes
 {
@@ -33,6 +37,18 @@ namespace
 {
 // Longest wait for the next grain before the renderer looks at its state again.
 constexpr std::uint64_t kGrainWaitNs = 20'000'000;
+// The longest pause between two tries to open a missing domain or flow (the first is 250 ms).
+constexpr int kMaxBackoffMs = 2000;
+// No new grain for this long: the open flow may be a dead copy, look for a live one, this often.
+constexpr std::uint64_t kDeadFlowNs = 1'000'000'000;
+// A copy whose newest grain is younger than this is alive.
+constexpr std::uint64_t kLiveCopyNs = 500'000'000;
+// MXL called a flow invalid and the file on disk is still the same one (flow files copied by another tool):
+// open it again only this often.
+constexpr std::uint64_t kInvalidRetryNs = 2'000'000'000;
+// The first grain read from a flow counts as new only when it is not older than this; a dead flow's
+// last grain must not show as a running input.
+constexpr std::uint64_t kStaleGrainNs = 1'000'000'000;
 // How often the latest picture is copied for GET /api/v1/snapshot.png.
 constexpr auto kSnapshotEvery = std::chrono::milliseconds(500);
 
@@ -91,6 +107,77 @@ std::string readFlowDef(mxlInstance instance, std::string const& flowId)
     }
     buffer.resize(std::strlen(buffer.c_str()));
     return buffer;
+}
+
+// Device and inode of a flow's data file, zeros when there is none.
+std::pair<dev_t, ino_t> flowFile(std::string const& domainDir, std::string const& flowId)
+{
+    struct stat info{};
+    if (::stat((std::filesystem::path(domainDir) / (flowId + ".mxl-flow") / "data").c_str(), &info) != 0)
+    {
+        return {};
+    }
+    return {info.st_dev, info.st_ino};
+}
+
+// The files of a killed writer stay, so "the directory exists" does not say that the flow is alive. Returns
+// another directory with this domain id whose copy of the flow has a recent grain, or "".
+std::string findLiveCopy(std::string const& root, std::string const& domainId, std::string const& flowId, std::string const& currentDomain)
+{
+    std::string live;
+    for (auto const& domain : scanDomains(root))
+    {
+        std::error_code ec;
+        if (!live.empty() || domain.id != domainId || domain.path == currentDomain ||
+            !std::filesystem::exists(std::filesystem::path(domain.path) / (flowId + ".mxl-flow"), ec))
+        {
+            continue;
+        }
+        auto* instance = mxlCreateInstance(domain.path.c_str(), nullptr);
+        if (instance == nullptr)
+        {
+            continue;
+        }
+        mxlFlowReader reader = nullptr;
+        if (mxlCreateFlowReader(instance, flowId.c_str(), nullptr, &reader) == MXL_STATUS_OK)
+        {
+            mxlFlowInfo info{};
+            if (mxlFlowReaderGetInfo(reader, &info) == MXL_STATUS_OK && info.runtime.headIndex != MXL_UNDEFINED_INDEX &&
+                mxlIndexToTimestamp(&info.config.common.grainRate, info.runtime.headIndex) + kLiveCopyNs > mxlGetTime())
+            {
+                live = domain.path;
+            }
+            mxlReleaseFlowReader(instance, reader);
+        }
+        mxlDestroyInstance(instance);
+    }
+    return live;
+}
+
+// True when a process has a flow of this domain open for writing: MXL writers hold a shared lock
+// on the flow's data file, readers none (mxlGarbageCollectFlows tests the same way).
+bool hasActiveWriter(std::string const& domainDir)
+{
+    std::error_code ec;
+    for (auto const& entry : std::filesystem::directory_iterator(domainDir, ec))
+    {
+        if (entry.path().extension() != ".mxl-flow")
+        {
+            continue;
+        }
+        int const fd = ::open((entry.path() / "data").c_str(), O_RDONLY | O_CLOEXEC);
+        if (fd < 0)
+        {
+            continue;
+        }
+        bool const active = ::flock(fd, LOCK_EX | LOCK_NB) != 0;
+        ::close(fd);
+        if (active)
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 // Empty when the scope can analyse the flow (receiver caps, SPECIFICATION §6), else why not.
@@ -194,8 +281,6 @@ struct MediaIo::Impl
     SimdLevel level;
     NmosIds ids;
     std::string domainId;
-    // True when this process wrote the domain's domain_def.json (MXL_CLEANUP_ON_EXIT).
-    bool createdDomain = false;
     std::atomic<bool> run{false};
     std::atomic<bool> firstFrame{false};
     // One picture on its way from the renderer to the writer: the still picture (background,
@@ -248,7 +333,6 @@ struct MediaIo::Impl
             {
                 throw ConfigError("cannot write " + defPath.string());
             }
-            createdDomain = true;
         }
         else if (auto const existing = readDomainId(config.outputDomainDir))
         {
@@ -285,7 +369,6 @@ struct MediaIo::Impl
             {
                 return false;
             }
-            createdDomain = true;
         }
         auto const options = std::filesystem::path(config.outputDomainDir) / "options.json";
         if (!std::filesystem::exists(options))
@@ -315,6 +398,17 @@ struct MediaIo::Impl
         // invalid or partly written head grain never makes the loop spin.
         bool haveCursor = false;
         std::uint64_t cursor = 0;
+        // Set by every open: a re-created flow may count at another grain rate, so `newest` and the
+        // scheduler's index of the old one say nothing about its grains.
+        bool newReader = false;
+        // When the open flow last gave a new grain, valid or not (or was opened, or looked for elsewhere).
+        std::uint64_t lastSign = 0;
+        // The directory of the copy of the flow found alive, when several have the routed domain id.
+        std::string livePath;
+        // The open flow's file, and the one MXL last called invalid.
+        std::pair<dev_t, ino_t> openFile;
+        std::pair<dev_t, ino_t> invalidFile;
+        std::uint64_t invalidAt = 0;
         // Lines of one grain (half the frame for an interlaced flow) and grains per update.
         int grainRows = 0;
         int fields = 1;
@@ -477,6 +571,7 @@ struct MediaIo::Impl
                 openRoute = route;
                 firstRoute = false;
                 backoff = 250;
+                livePath.clear();
                 view = InputView{.grains = view.grains, .resyncs = view.resyncs};
                 view.route = route;
                 haveGrain = false;
@@ -526,12 +621,24 @@ struct MediaIo::Impl
                 engine.configure({}, settings, output.width, output.height, output.key);
                 showState(settings);
                 wait(backoff);
-                backoff = std::min(5000, backoff * 2);
+                backoff = std::min(kMaxBackoffMs, backoff * 2);
+            };
+            // True when another directory with the same domain id has the live flow (a mirror and its origin,
+            // when a source moves to or from this host): the next resolveDomain() takes it.
+            auto const lookForCopy = [&] {
+                auto const live = findLiveCopy(config.scanPath, route.domainId, route.flowId, openDomainPath);
+                if (live.empty())
+                {
+                    return false;
+                }
+                logInfo("input_other_domain", {{"flow", route.flowId}, {"left", openDomainPath}, {"next", live}});
+                livePath = live;
+                return true;
             };
             // The domain scan reads every domain_def.json: only while no reader is open.
             if (reader == nullptr)
             {
-                auto const domain = resolveDomain(config.scanPath, route.domainId);
+                auto const domain = resolveDomain(config.scanPath, route.domainId, route.flowId, livePath);
                 if (!domain)
                 {
                     closeAll();
@@ -555,13 +662,25 @@ struct MediaIo::Impl
             }
             if (reader == nullptr)
             {
+                openFile = flowFile(openDomainPath, route.flowId);
+                if (openFile.second != 0 && openFile == invalidFile && mxlGetTime() < invalidAt + kInvalidRetryNs)
+                {
+                    if (!lookForCopy())
+                    {
+                        toWaiting("no_grain");
+                    }
+                    continue;
+                }
                 if (mxlCreateFlowReader(instance, route.flowId.c_str(), nullptr, &reader) != MXL_STATUS_OK)
                 {
                     reader = nullptr;
+                    lookForCopy();
                     toWaiting("flow_not_found");
                     continue;
                 }
                 backoff = 250;
+                newReader = true;
+                lastSign = mxlGetTime();
                 meta = parseFlow(readFlowDef(instance, route.flowId));
                 mxlFlowInfo info{};
                 grainCount = 0;
@@ -674,20 +793,23 @@ struct MediaIo::Impl
                 haveCursor = false;
                 continue;
             }
+            bool sign = false;
             if (status == MXL_STATUS_OK)
             {
-                if (haveCursor && grain.index > cursor + 1)
+                sign = haveCursor || !newReader || mxlGetTime() < mxlIndexToTimestamp(&rate, grain.index) + kStaleGrainNs;
+                if (haveCursor && want > cursor + 1)
                 {
                     // The jump to the head left grains out (§2.2): counted once, here, when the
                     // grain after the gap is read.
-                    auto const skipped = static_cast<double>(grain.index - cursor - 1);
+                    auto const skipped = static_cast<double>(want - cursor - 1);
                     metrics.inc("input_grains_skipped_total", {}, skipped);
                     if (accumulateAll)
                     {
                         metrics.inc("accumulate_dropped_total", {}, skipped);
                     }
                 }
-                cursor = grain.index;
+                // Not grain.index: the slot of a grain its writer left out still holds an older one.
+                cursor = want;
                 haveCursor = true;
             }
             else if (status != MXL_ERR_OUT_OF_RANGE_TOO_EARLY && status != MXL_ERR_TIMEOUT && status != MXL_ERR_FLOW_INVALID)
@@ -703,14 +825,34 @@ struct MediaIo::Impl
                 ++view.resyncs;
                 metrics.inc("input_resyncs_total", {});
                 closeReader();
+                invalidFile = openFile;
+                invalidAt = mxlGetTime();
                 continue;
             }
             auto const now = mxlGetTime();
+            if (sign)
+            {
+                lastSign = now;
+            }
+            else if (now > lastSign + kDeadFlowNs)
+            {
+                lastSign = now;
+                if (lookForCopy())
+                {
+                    closeAll();
+                    continue;
+                }
+            }
             bool fresh = false;
-            if (status == MXL_STATUS_OK && payload != nullptr && (grain.flags & MXL_GRAIN_FLAG_INVALID) == 0 && grain.grainSize >= grainBytes &&
-                (!haveGrain || grain.index > newest))
+            if (sign && grain.index == want && payload != nullptr && (grain.flags & MXL_GRAIN_FLAG_INVALID) == 0 && grain.grainSize >= grainBytes &&
+                (!haveGrain || newReader || grain.index > newest))
             {
                 fresh = true;
+                if (newReader)
+                {
+                    newReader = false;
+                    scheduler.resetInput();
+                }
                 newest = grain.index;
                 newestOrigin = mxlIndexToTimestamp(&rate, grain.index);
                 newestArrival = now;
@@ -928,7 +1070,11 @@ struct MediaIo::Impl
             logError("output_domain_open_failed", {{"path", config.outputDomainDir}});
             return;
         }
-        mxlGarbageCollectFlows(instance);
+        if (domainId == config.outputDomainId)
+        {
+            // Not in a domain with another id (`domain_id_mismatch`): it is not ours.
+            mxlGarbageCollectFlows(instance);
+        }
         for (int i = 0; i < 200 && !firstFrame.load() && run.load(); ++i)
         {
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -991,15 +1137,44 @@ struct MediaIo::Impl
         };
         std::string flowFile;
         std::pair<std::uint64_t, std::uint64_t> flowIdentity{0, 0};
+        int flowFd = -1; // our data file, only to lock it in release()
+        // MXL deletes the flow by its path when nobody else locks our own data file. When that path
+        // no longer has our file, a flow there belongs to another writer (a second scope with the
+        // same ids): a lock of our own keeps MXL from deleting it.
+        auto const release = [&] {
+            if (flowFd >= 0 && fileIdentity(flowFile) != flowIdentity)
+            {
+                ::flock(flowFd, LOCK_SH | LOCK_NB);
+            }
+            mxlReleaseFlowWriter(instance, writer);
+            writer = nullptr;
+            if (flowFd >= 0)
+            {
+                ::close(flowFd);
+                flowFd = -1;
+            }
+        };
         auto nextFlowCheck = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+        // An own flow directory without a data file (left by a killed process, or by a
+        // removal that met the start of this one) keeps MXL from making the flow: it goes. Only in a domain with our id
+        // that nobody writes in; MXL renames a new flow into place complete.
+        auto const removeHalfFlow = [&](std::filesystem::path const& flowDir) {
+            std::error_code ec;
+            if (!std::filesystem::exists(flowDir, ec) || std::filesystem::exists(flowDir / "data", ec) || ec ||
+                readDomainId(config.outputDomainDir).value_or("") != config.outputDomainId || hasActiveWriter(config.outputDomainDir))
+            {
+                return;
+            }
+            std::filesystem::remove_all(flowDir, ec);
+            logWarn("output_flow_leftover_removed", {{"path", flowDir.string()}, {"error", ec ? ec.message() : ""}});
+        };
         auto open = [&] {
             view.width = output.width;
             view.height = output.height;
             view.key = output.key;
             if (writer != nullptr)
             {
-                mxlReleaseFlowWriter(instance, writer);
-                writer = nullptr;
+                release();
             }
             // The flow token (§7.1): format, rate and key; a v210a output is another flow.
             auto const token = std::to_string(output.width) + "x" + std::to_string(output.height) + "p" + rateToken(rate) + (output.key ? "a" : "");
@@ -1007,6 +1182,8 @@ struct MediaIo::Impl
             announcedMode = state.settings()->mode;
             auto const description = modeTitle(announcedMode);
             auto const def = videoFlowDefinition(flowId, description, announcedMode, output.width, output.height, rate, output.key);
+            auto const flowDir = std::filesystem::path(config.outputDomainDir) / (flowId + ".mxl-flow");
+            removeHalfFlow(flowDir);
             mxlFlowConfigInfo flowConfig{};
             if (mxlCreateFlowWriter(instance, def.c_str(), "{\"maxCommitBatchSizeHint\":1}", &writer, &flowConfig, nullptr) != MXL_STATUS_OK)
             {
@@ -1014,7 +1191,8 @@ struct MediaIo::Impl
                 logError("output_flow_failed", {{"flow", flowId}});
             }
             grainCount = writer != nullptr ? flowConfig.discrete.grainCount : 0;
-            flowFile = (std::filesystem::path(config.outputDomainDir) / (flowId + ".mxl-flow") / "data").string();
+            flowFile = (flowDir / "data").string();
+            flowFd = writer != nullptr ? ::open(flowFile.c_str(), O_RDONLY | O_CLOEXEC) : -1;
             flowIdentity = writer != nullptr ? fileIdentity(flowFile) : std::pair<std::uint64_t, std::uint64_t>{0, 0};
             // A new flow: nothing is known about the contents of its slots.
             slots.assign(grainCount, SlotRecord{});
@@ -1045,13 +1223,18 @@ struct MediaIo::Impl
             if (auto const checkNow = std::chrono::steady_clock::now(); writer != nullptr && checkNow >= nextFlowCheck)
             {
                 nextFlowCheck = checkNow + std::chrono::seconds(1);
-                if (auto const now = fileIdentity(flowFile); now != flowIdentity)
+                bool const domainGone = !std::filesystem::exists(std::filesystem::path(config.outputDomainDir) / "domain_def.json");
+                if (domainGone)
                 {
-                    bool const domainGone = !std::filesystem::exists(std::filesystem::path(config.outputDomainDir) / "domain_def.json");
+                    // Without the file nobody finds the domain, even if the flow is still there.
+                    logWarn("output_domain_lost", {{"domain", config.outputDomainDir}});
+                    restoreDomain();
+                }
+                if (auto const now = fileIdentity(flowFile); now.second == 0 || now != flowIdentity)
+                {
                     logWarn("output_flow_lost", {{"flow", view.flowId}, {"domain", config.outputDomainDir}, {"domain_removed", domainGone ? "true" : "false"}});
                     metrics.inc("output_flow_restored_total", {});
-                    mxlReleaseFlowWriter(instance, writer);
-                    writer = nullptr;
+                    release();
                     mxlDestroyInstance(instance);
                     instance = restoreDomain() ? mxlCreateInstance(config.outputDomainDir.c_str(), nullptr) : nullptr;
                     if (instance == nullptr)
@@ -1251,8 +1434,9 @@ struct MediaIo::Impl
             }
             else
             {
-                // No flow: try again once a second.
+                // No flow: try again once a second. The domain itself may be gone.
                 std::this_thread::sleep_for(std::chrono::seconds(1));
+                restoreDomain();
                 open();
                 index = mxlGetCurrentIndex(&mxlRate);
                 continue;
@@ -1276,7 +1460,7 @@ struct MediaIo::Impl
         }
         if (writer != nullptr)
         {
-            mxlReleaseFlowWriter(instance, writer);
+            release();
         }
         if (instance != nullptr)
         {
@@ -1323,21 +1507,10 @@ void MediaIo::removeOwnDomain()
     {
         return;
     }
-    // Only a domain this process created, or one an earlier mxl-scopes run with this seed
-    // created (our id and label): never another function's domain the setting points at.
-    bool ours = impl_->createdDomain;
-    if (!ours)
+    // Only a domain with our id, read now: never another function's domain the setting points at.
+    if (readDomainId(config.outputDomainDir).value_or("") != config.outputDomainId)
     {
-        std::ifstream in(std::filesystem::path(config.outputDomainDir) / "domain_def.json");
-        std::string body((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        std::string error;
-        auto const root = json::parse(body, error);
-        ours = error.empty() && json::fieldString(root, "id").value_or("") == config.outputDomainId &&
-               json::fieldString(root, "label").value_or("") == "mxl-scopes";
-    }
-    if (!ours)
-    {
-        logWarn("domain_cleanup_skipped", {{"path", config.outputDomainDir}, {"reason", "not created by mxl-scopes with this id"}});
+        logWarn("domain_cleanup_skipped", {{"path", config.outputDomainDir}, {"reason", "its id is not the id of this instance"}});
         return;
     }
     std::error_code ec;
@@ -1346,6 +1519,21 @@ void MediaIo::removeOwnDomain()
     if (output.empty() || output == scan || output == output.root_path())
     {
         logError("domain_cleanup_refused", {{"path", config.outputDomainDir}});
+        return;
+    }
+    for (auto const& entry : std::filesystem::directory_iterator(config.outputDomainDir, ec))
+    {
+        if (std::filesystem::exists(entry.path() / "domain_def.json", ec))
+        {
+            logWarn("domain_cleanup_skipped", {{"path", config.outputDomainDir}, {"reason", "it contains another domain"}});
+            return;
+        }
+    }
+    if (hasActiveWriter(config.outputDomainDir))
+    {
+        // Our own writer is released: another process with the same ids (its replacement that
+        // started before this one ended) writes here.
+        logWarn("domain_cleanup_skipped", {{"path", config.outputDomainDir}, {"reason", "another process writes a flow in it"}});
         return;
     }
     std::filesystem::remove_all(config.outputDomainDir, ec);

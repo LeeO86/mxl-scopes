@@ -94,15 +94,25 @@ std::vector<DomainInfo> scanDomains(std::string const& root)
     return out;
 }
 
-std::optional<DomainInfo> resolveDomain(std::string const& root, std::string const& id)
+std::optional<DomainInfo> resolveDomain(std::string const& root, std::string const& id, std::string const& flowId, std::string const& livePath)
 {
+    std::optional<DomainInfo> best;
+    int bestRank = -1;
     for (auto const& domain : scanDomains(root))
     {
-        if (domain.id == id)
+        if (domain.id != id)
         {
-            return domain;
+            continue;
+        }
+        std::error_code ec;
+        bool const hasFlow = !flowId.empty() && std::filesystem::exists(std::filesystem::path(domain.path) / (flowId + ".mxl-flow"), ec);
+        int const rank = (hasFlow ? 4 : 0) + (domain.path == livePath ? 2 : 0) + (domain.mirror ? 0 : 1);
+        if (rank > bestRank)
+        {
+            best = domain;
+            bestRank = rank;
         }
     }
-    return std::nullopt;
+    return best;
 }
 } // namespace scopes

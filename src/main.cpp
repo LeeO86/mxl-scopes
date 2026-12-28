@@ -155,11 +155,13 @@ int main(int argc, char** argv)
         catch (scopes::ConfigError const& ex)
         {
             scopes::logError("startup", {{"error", ex.what()}});
+            io.stop(); // its threads use the node, which is destroyed first
             return 78;
         }
         catch (std::exception const& ex)
         {
             scopes::logError("startup", {{"error", ex.what()}});
+            io.stop(); // its threads use the node, which is destroyed first
             return 75;
         }
         // The WebRTC preview (§2.5): own mode runs a MediaMTX child with a config in the state
@@ -180,6 +182,7 @@ int main(int argc, char** argv)
                 if (!file)
                 {
                     scopes::logError("mediamtx_config", {{"path", yml}, {"error", "cannot write"}});
+                    io.stop();
                     return 75;
                 }
                 mediamtx = std::make_unique<scopes::ChildProcess>("mediamtx");

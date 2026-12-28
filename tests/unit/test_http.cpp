@@ -7,12 +7,15 @@
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <poll.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <chrono>
 #include <string>
 #include <thread>
+#include <vector>
 
 using namespace scopes;
 
@@ -130,4 +133,28 @@ TEST_CASE("a client that half-closes after its request gets the answer")
     ::close(fd);
     CHECK(received > 256 * 1024);
     server.stop();
+}
+
+TEST_CASE("many idle connections do not keep the probes from answering")
+{
+    // The usual limit of a container; both ends of each connection are in this process.
+    rlimit before{};
+    ::getrlimit(RLIMIT_NOFILE, &before);
+    rlimit usual = before;
+    usual.rlim_cur = std::min<rlim_t>(1024, before.rlim_max);
+    ::setrlimit(RLIMIT_NOFILE, &usual);
+    HttpServer server;
+    server.start(0, [](HttpRequest const&) { return HttpResponse{}; });
+    std::vector<int> idle;
+    for (int i = 0; i < 600; ++i)
+    {
+        idle.push_back(connectTo(server.port()));
+    }
+    CHECK(exchange(server.port(), "GET /livez HTTP/1.1\r\nHost: x\r\n\r\n", 2000).rfind("HTTP/1.1 200", 0) == 0);
+    for (int const fd : idle)
+    {
+        ::close(fd);
+    }
+    server.stop();
+    ::setrlimit(RLIMIT_NOFILE, &before);
 }

@@ -2,6 +2,7 @@
 
 #include "config/config.hpp"
 #include "config/store.hpp"
+#include "domain/scan.hpp"
 #include "nmos/ids.hpp"
 #include "util/uuid.hpp"
 
@@ -213,4 +214,29 @@ TEST_CASE("store: file layer, atomic writes, live keys over the environment")
     CHECK(again.effectiveConfig().display.updateRate == 0);
     CHECK(again.renderEnvBlock().find("SCOPES_INTENSITY=200\n") != std::string::npos);
     std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("a mirror with the id of its origin: the domain that has the flow wins")
+{
+    namespace fs = std::filesystem;
+    auto const root = fs::temp_directory_path() / ("scopes-same-id-" + std::to_string(::getpid()));
+    std::string const id = "11111111-1111-1111-1111-111111111111";
+    std::string const flow = "33333333-3333-3333-3333-333333333333";
+    for (char const* name : {"a-mirror", "b-origin", "c-mirror"})
+    {
+        fs::create_directories(root / name);
+        std::ofstream(root / name / "domain_def.json")
+            << "{\"id\":\"" << id << "\"" << (std::string(name) == "b-origin" ? "" : ",\"x-mxl-fabrics-agent\":{\"mirror\":true}") << "}";
+    }
+    // No domain has the flow yet: the original.
+    CHECK(resolveDomain(root.string(), id, flow)->path == (root / "b-origin").string());
+    fs::create_directories(root / "c-mirror" / (flow + ".mxl-flow"));
+    CHECK(resolveDomain(root.string(), id, flow)->path == (root / "c-mirror").string());
+    fs::create_directories(root / "b-origin" / (flow + ".mxl-flow"));
+    CHECK(resolveDomain(root.string(), id, flow)->path == (root / "b-origin").string());
+    // The reader found the flow alive in the mirror; that only counts while the flow is there.
+    CHECK(resolveDomain(root.string(), id, flow, (root / "c-mirror").string())->path == (root / "c-mirror").string());
+    CHECK(resolveDomain(root.string(), id, flow, (root / "a-mirror").string())->path == (root / "b-origin").string());
+    CHECK_FALSE(resolveDomain(root.string(), "22222222-2222-2222-2222-222222222222", flow).has_value());
+    fs::remove_all(root);
 }

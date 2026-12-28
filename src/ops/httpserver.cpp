@@ -21,6 +21,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace scopes
@@ -36,6 +37,9 @@ constexpr std::size_t kMaxWebSocketQueue = 1024u * 1024u;
 // An HTTP connection without progress (an incomplete request, a reply nobody reads) is closed
 // after this long. Open WebSockets have no idle limit; their queue bound drops slow ones.
 constexpr auto kIdleTimeout = std::chrono::seconds(30);
+// More open connections than this: the one that is quiet for longest goes, a WebSocket last. Below the usual
+// limit of 1024 open files, so idle clients of the web port do not keep the probes out.
+constexpr int kMaxConnections = 256;
 
 std::string lower(std::string text)
 {
@@ -271,6 +275,29 @@ struct HttpServer::Impl
         conn.closeAfterWrite = true;
     }
 
+    // With kMaxConnections open, closes one for the next (under connMu; loop() erases it).
+    void dropQuietest()
+    {
+        int open = 0;
+        Conn* quietest = nullptr;
+        for (auto& conn : conns)
+        {
+            if (conn.dead)
+            {
+                continue;
+            }
+            ++open;
+            if (quietest == nullptr || std::pair(conn.websocket, conn.lastActivity) < std::pair(quietest->websocket, quietest->lastActivity))
+            {
+                quietest = &conn;
+            }
+        }
+        if (open >= kMaxConnections)
+        {
+            quietest->dead = true;
+        }
+    }
+
     void loop()
     {
         std::vector<pollfd> fds;
@@ -315,6 +342,7 @@ struct HttpServer::Impl
                     }
                     setNonBlocking(fd);
                     std::lock_guard lock{connMu};
+                    dropQuietest();
                     auto& conn = conns.emplace_back();
                     conn.fd = fd;
                     conn.lastActivity = std::chrono::steady_clock::now();

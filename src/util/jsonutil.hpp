@@ -8,9 +8,54 @@
 
 namespace scopes::json
 {
+// More open brackets than this are refused: picojson parses by recursion and has no limit of its own.
+constexpr int kMaxDepth = 64;
+
+inline bool tooDeep(std::string_view text)
+{
+    int depth = 0;
+    bool quoted = false;
+    for (std::size_t i = 0; i < text.size(); ++i)
+    {
+        char const c = text[i];
+        if (quoted)
+        {
+            if (c == '\\')
+            {
+                ++i;
+            }
+            else if (c == '"')
+            {
+                quoted = false;
+            }
+        }
+        else if (c == '"')
+        {
+            quoted = true;
+        }
+        else if (c == '[' || c == '{')
+        {
+            if (++depth > kMaxDepth)
+            {
+                return true;
+            }
+        }
+        else if (c == ']' || c == '}')
+        {
+            --depth;
+        }
+    }
+    return false;
+}
+
 inline picojson::value parse(std::string_view text, std::string& error)
 {
     picojson::value root;
+    if (tooDeep(text))
+    {
+        error = "JSON is nested too deeply";
+        return root;
+    }
     std::string const body(text);
     error = picojson::parse(root, body);
     return root;

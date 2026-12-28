@@ -156,6 +156,12 @@ jobs:
       - name: Integration
         run: MXL_LIB_DIR=/opt/mxl/lib tests/integration/scope.sh build/mxl-scopes build/mxl-scopes-writer build/mxl-scopes-sample
 
+      - name: Integration (sources that stop, vanish or are replaced)
+        run: LD_LIBRARY_PATH=/opt/mxl/lib python3 tests/integration/reopen.py build/mxl-scopes build/mxl-scopes-writer build/mxl-scopes-sample
+
+      - name: Integration (the output domain is removed or shared)
+        run: LD_LIBRARY_PATH=/opt/mxl/lib python3 tests/integration/output_domain.py build/mxl-scopes build/mxl-scopes-sample
+
       - name: Preview (MediaMTX release binary)
         run: |
           curl -fsSL -o /tmp/mediamtx.tgz https://github.com/bluenviron/mediamtx/releases/download/v1.20.1/mediamtx_v1.20.1_linux_amd64.tar.gz
