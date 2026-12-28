@@ -6,6 +6,7 @@
 #include "util/jsonutil.hpp"
 
 #include <filesystem>
+#include <fstream>
 #include <unistd.h>
 
 using namespace scopes;
@@ -63,7 +64,7 @@ picojson::value parse(std::string const& body)
 TEST_CASE("probes follow the heartbeats and the output flow")
 {
     Fixture f;
-    CHECK(f.call("GET", "/livez").status == 503);
+    CHECK(f.call("GET", "/livez").status == 200); // starting is not a stall
     CHECK(f.call("GET", "/readyz").status == 503);
     f.state->beatRenderer(taiNowNs());
     f.state->beatWriter(taiNowNs());

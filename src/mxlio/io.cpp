@@ -1249,6 +1249,8 @@ struct MediaIo::Impl
                     if (instance == nullptr)
                     {
                         logError("output_domain_open_failed", {{"path", config.outputDomainDir}});
+                        view.writing = false;
+                        state.setOutput(view);
                         // Try again in a second.
                         while (run.load() && instance == nullptr)
                         {
@@ -1492,6 +1494,9 @@ void MediaIo::start()
 {
     impl_->ensureDomain();
     impl_->run.store(true);
+    // From here on both threads must move (/livez).
+    impl_->state.beatRenderer(mxlGetTime());
+    impl_->state.beatWriter(mxlGetTime());
     impl_->renderer = std::thread([this] { impl_->rendererMain(); });
     impl_->writer = std::thread([this] { impl_->writerMain(); });
 }
