@@ -164,8 +164,20 @@ def other_id(port):
     with open(domain + "/domain_def.json", encoding="utf-8") as source:
         if code != 78 or os.listdir(domain) != ["domain_def.json"] or source.read() != text:
             raise AssertionError(f"ended with {code}, files {os.listdir(domain)}")
-    scopes[port] = start(port, MXL_OUTPUT_DOMAIN_ID="22222222-2222-4222-8222-222222222222")
-    print("other_id: ok, 78")
+    # The same id with capital letters, in the setting or in the file, is the same domain: it runs and is cleaned up.
+    same = "abcdefab-2222-4222-8222-222222222222"
+    for in_file, in_setting in ((same, same.upper()), (same.upper(), same)):
+        os.makedirs(domain, exist_ok=True)
+        with open(domain + "/domain_def.json", "w", encoding="utf-8") as out:
+            out.write(json.dumps({"id": in_file, "label": "mxl-scopes"}))
+        try:
+            scopes[port] = start(port, MXL_OUTPUT_DOMAIN_ID=in_setting)
+        except AssertionError:
+            raise AssertionError(f"file {in_file}, setting {in_setting}: does not run") from None
+        scopes[port].send_signal(signal.SIGTERM)
+        if scopes[port].wait(15) != 143 or os.path.exists(domain):
+            raise AssertionError(f"file {in_file}, setting {in_setting}: the own domain was not removed")
+    print("other_id: ok, 78; capital letters are the same id")
 
 
 def replacement(port):

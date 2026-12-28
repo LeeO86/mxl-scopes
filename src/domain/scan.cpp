@@ -2,6 +2,8 @@
 
 #include "util/jsonutil.hpp"
 
+#include <algorithm>
+#include <cctype>
 #include <filesystem>
 #include <fstream>
 
@@ -44,6 +46,12 @@ bool mirrorFlag(picojson::value const& root)
 }
 } // namespace
 
+std::string lowerId(std::string id)
+{
+    std::transform(id.begin(), id.end(), id.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return id;
+}
+
 std::optional<std::string> readDomainId(std::string const& domainDir)
 {
     auto const root = readJson(std::filesystem::path(domainDir) / "domain_def.json");
@@ -51,7 +59,8 @@ std::optional<std::string> readDomainId(std::string const& domainDir)
     {
         return std::nullopt;
     }
-    return json::fieldString(*root, "id");
+    auto const id = json::fieldString(*root, "id");
+    return id ? std::optional(lowerId(*id)) : std::nullopt;
 }
 
 bool isMirrorDomain(std::string const& domainDir)
@@ -86,7 +95,7 @@ std::vector<DomainInfo> scanDomains(std::string const& root)
         }
         DomainInfo info;
         info.path = entry.path().string();
-        info.id = *id;
+        info.id = lowerId(*id);
         info.label = json::fieldString(*def, "label").value_or("");
         info.mirror = mirrorFlag(*def);
         out.push_back(std::move(info));
@@ -98,9 +107,10 @@ std::optional<DomainInfo> resolveDomain(std::string const& root, std::string con
 {
     std::optional<DomainInfo> best;
     int bestRank = -1;
+    auto const wanted = lowerId(id);
     for (auto const& domain : scanDomains(root))
     {
-        if (domain.id != id)
+        if (domain.id != wanted)
         {
             continue;
         }

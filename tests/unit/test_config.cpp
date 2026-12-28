@@ -273,6 +273,10 @@ TEST_CASE("STATE_DIR is a second name of SCOPES_STATE_DIR")
     CHECK(with({{"STATE_DIR", "/a"}}).sourceOf("SCOPES_STATE_DIR") == SettingSource::Env);
     CHECK(with({{"STATE_DIR", "/a"}, {"SCOPES_STATE_DIR", "/a"}}).effectiveConfig().stateDir == "/a");
     CHECK_THROWS_AS(with({{"STATE_DIR", "/a"}, {"SCOPES_STATE_DIR", "/b"}}), ConfigError);
+    // Empty means not set.
+    CHECK(with({{"STATE_DIR", ""}, {"SCOPES_STATE_DIR", "/a"}}).effectiveConfig().stateDir == "/a");
+    CHECK(with({{"STATE_DIR", "/a"}, {"SCOPES_STATE_DIR", ""}}).effectiveConfig().stateDir == "/a");
+    CHECK(with({{"STATE_DIR", ""}}).effectiveConfig().stateDir == "/config");
 }
 
 TEST_CASE("yes/no settings and the log level take only known words")
