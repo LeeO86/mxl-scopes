@@ -2,7 +2,7 @@
 
 How mxl-scopes meets the contract for MXL media functions. Status: met, gap, or not applicable. § means `SPECIFICATION.md`. "Tested with the image" means by hand with the container image, not in CI. A SHOULD that is not met is a gap too, or is named with "SHOULD" in the text.
 
-134 met, 8 gaps, 47 not applicable.
+132 met, 10 gaps, 47 not applicable.
 
 | Id | Status | Evidence |
 | --- | --- | --- |
@@ -22,7 +22,7 @@ How mxl-scopes meets the contract for MXL media functions. Status: met, gap, or 
 | MXL-1 | met | `resolveDomain()` in `src/domain/scan.cpp` scans at every try; two domains with one id: the one with the flow, then the one found alive, then the original (`tests/unit/test_config.cpp`). |
 | MXL-2 | met | `tests/integration/scope.sh`. |
 | MXL-3 | met | Log `domain_id_mismatch`, the file stays; `tests/integration/output_domain.py` "foreign". |
-| MXL-4 | met | Only `MXL_OUTPUT_DOMAIN_DIR` is written; a mirror there exits 78 (tested with the image). A directory prepared with another id is written too (log `domain_id_mismatch`), but never cleaned up or removed. |
+| MXL-4 | gap | Only `MXL_OUTPUT_DOMAIN_DIR` is written; a mirror there exits 78 (tested with the image). But a directory prepared with another id is written too (log `domain_id_mismatch`); it is never cleaned up or removed. |
 | MXL-5 | met | `domain_def.json` and `options.json` are only written when they are missing (`src/mxlio/io.cpp`). |
 | MXL-6 | met | No `hostIPC` in `deploy/`; tested in containers with their own IPC namespace. |
 | MXL-18 | met | Clean-up of old flows and removal only with the own id in `domain_def.json`, read again right before; never with another domain inside or while another process writes there. `tests/integration/output_domain.py`. |
@@ -80,14 +80,14 @@ How mxl-scopes meets the contract for MXL media functions. Status: met, gap, or 
 | HLT-1 | met | Only the heartbeats of the renderer and the writer count. |
 | HLT-2 | met | `tests/integration/nmos_state.py`, `tests/unit/test_api.cpp`. "Registered" means that the Query API has returned the node of this process, not an old record. |
 | HLT-3 | met | The input is not part of it. |
-| HLT-4 | met | `tests/unit/test_http.cpp` "a WebSocket client that stops reading does not stall the server" and "many idle connections"; tested with 1200 idle clients. Not measured under full CPU load. |
+| HLT-4 | gap | 1200 idle connections to `NMOS_PORT` use up the file descriptors: `/livez` and `/readyz` do not answer until they close. The web port keeps at most 256 connections and answers with 1200 idle clients (`tests/unit/test_http.cpp`, "many idle connections" and "a WebSocket client that stops reading does not stall the server"). Not measured under full CPU load. |
 | HLT-5 | not applicable | The start takes less than a second. |
 | HLT-6 | met | README "Exit codes"; 75, 78 and 143 tested with the image. |
 | SHD-1 | met | 143 after 0.4 s in the lab: media stopped, node deleted, then the domain removed. `tests/integration/scope.sh`. |
 | SHD-2 | met | `tests/integration/output_domain.py`. |
 | SHD-3 | met | MediaMTX gets SIGTERM, then SIGKILL (`src/preview/child.cpp`). |
 | SHD-4 | met | 4.4 s in the lab with a registry that does not answer; a watchdog ends the process after `SHUTDOWN_TIMEOUT_S`. |
-| SHD-5 | met | SIGKILL and start with the domain left behind, tested with the image. |
+| SHD-5 | met | SIGKILL and start with the domain left behind, tested with the image; a left-over flow directory without data: `tests/integration/output_domain.py` "half_flow". |
 | SHD-6 | met | Stop and start in any order. An overlap at a replacement does not remove the domain of the new one (`tests/integration/output_domain.py` "replacement"), but two instances with one seed must not go on together. |
 | STA-1 | met | `SCOPES_STATE_DIR`, default `/config`. |
 | STA-2 | gap | Without `PREVIEW_PUBLISH_URL` the generated `mediamtx.yml` is in the state directory, next to the operator state. There are no recordings and no library. |
