@@ -23,6 +23,7 @@ let ready = false;
 let observer = null;
 
 const line = computed(() => {
+  if (!live.connected && live.error) return "no connection";
   const m = live.measurements;
   if (!m) return "–";
   const parts = [];

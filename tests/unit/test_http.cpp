@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <string>
 #include <thread>
@@ -151,6 +152,14 @@ TEST_CASE("many idle connections do not keep the probes from answering")
         idle.push_back(connectTo(server.port()));
     }
     CHECK(exchange(server.port(), "GET /livez HTTP/1.1\r\nHost: x\r\n\r\n", 2000).rfind("HTTP/1.1 200", 0) == 0);
+    // Whatever the file limit is, at most 256 are still open.
+    int open = 0;
+    for (int const fd : idle)
+    {
+        char byte = 0;
+        open += ::recv(fd, &byte, 1, MSG_DONTWAIT) < 0 && errno == EAGAIN ? 1 : 0;
+    }
+    CHECK(open <= 256);
     for (int const fd : idle)
     {
         ::close(fd);
