@@ -2,7 +2,7 @@
 
 How mxl-scopes meets the contract for MXL media functions. Status: met, gap, or not applicable. § means `SPECIFICATION.md`. "Tested with the image" means by hand with the container image, not in CI. A SHOULD that is not met is a gap too, or is named with "SHOULD" in the text.
 
-132 met, 10 gaps, 47 not applicable.
+135 met, 7 gaps, 47 not applicable.
 
 | Id | Status | Evidence |
 | --- | --- | --- |
@@ -15,14 +15,14 @@ How mxl-scopes meets the contract for MXL media functions. Status: met, gap, or 
 | CFG-3 | met | `tests/unit/test_config.cpp` "unknown environment variables are ignored". |
 | CFG-4 | met | Exit 78 with the name of the setting. Tested with the image. |
 | CFG-5 | met | SPECIFICATION §8 (name, default, live or restart, meaning); the short table in the README. |
-| CFG-6 | met | All names of Annex A that exist here. The state directory is `SCOPES_STATE_DIR` (`STATE_DIR` is for new functions). |
+| CFG-6 | met | All names of Annex A that exist here. The state directory is `SCOPES_STATE_DIR`, with `STATE_DIR` as a second name (`tests/unit/test_config.cpp`). |
 | CFG-7 | met | There are no secrets; the export says `"secrets": false`. |
 | CFG-8 | met | Nothing is fetched at start, and no proxy setting is read (README). |
 | CFG-9 | met | The environment wins over `config.json`; `routes.json` holds only the connection. |
 | MXL-1 | met | `resolveDomain()` in `src/domain/scan.cpp` scans at every try; two domains with one id: the one with the flow, then the one found alive, then the original (`tests/unit/test_config.cpp`). |
 | MXL-2 | met | `tests/integration/scope.sh`. |
-| MXL-3 | met | Log `domain_id_mismatch`, the file stays; `tests/integration/output_domain.py` "foreign". |
-| MXL-4 | gap | Only `MXL_OUTPUT_DOMAIN_DIR` is written; a mirror there exits 78 (tested with the image). But a directory prepared with another id is written too (log `domain_id_mismatch`); it is never cleaned up or removed. |
+| MXL-3 | met | Exit 78 when `MXL_OUTPUT_DOMAIN_ID` is set ("other_id"), else log `domain_id_mismatch`; the file stays; `tests/integration/output_domain.py` "foreign". |
+| MXL-4 | met | Only `MXL_OUTPUT_DOMAIN_DIR` is written; a mirror there exits 78 (tested with the image), and so does a directory with another id than `MXL_OUTPUT_DOMAIN_ID` (`tests/integration/output_domain.py` "other_id"). Without that setting the scope takes the id it finds (log `domain_id_mismatch`) and writes there; it never cleans up or removes such a directory. |
 | MXL-5 | met | `domain_def.json` and `options.json` are only written when they are missing (`src/mxlio/io.cpp`). |
 | MXL-6 | met | No `hostIPC` in `deploy/`; tested in containers with their own IPC namespace. |
 | MXL-18 | met | Clean-up of old flows and removal only with the own id in `domain_def.json`, read again right before; never with another domain inside or while another process writes there. `tests/integration/output_domain.py`. |
@@ -63,11 +63,11 @@ How mxl-scopes meets the contract for MXL media functions. Status: met, gap, or 
 | NMOS-19 | met | Also after a format change, `tests/integration/nmos_state.py`. |
 | NMOS-20 | met | `tests/integration/scope.sh`, `reopen.py`. |
 | NMOS-21 | met | `tests/integration/reopen.py` "off_on". |
-| NMOS-22 | met | `tests/integration/nmos_state.py`. The exception is NMOS-26. |
+| NMOS-22 | met | `tests/integration/nmos_state.py`, `tests/integration/sender_enable.py`. |
 | NMOS-23 | met | State `waiting`, then `running` when the flow appears; `tests/integration/reopen.py` "late_source". |
 | NMOS-24 | met | `routes.json`; tested with a killed and restarted container. |
 | NMOS-25 | met | It never sends anything to other nodes. |
-| NMOS-26 | gap | The sender accepts `master_enable: false` and shows it on `/active`, but the output goes on. |
+| NMOS-26 | met | `master_enable: false` on the sender removes the flow, `true` writes it again; IS-05, IS-04 and the disk agree, `tests/integration/sender_enable.py`. |
 | NMOS-27 | met | The API answers as soon as the process listens; nothing at start holds it up. |
 | NET-1 | met | README "Ports", also the ports of MediaMTX; the NMOS WebSocket port is `NMOS_PORT` + 1. |
 | NET-2 | met | Tested with the image: two instances in one network namespace. |
@@ -77,7 +77,7 @@ How mxl-scopes meets the contract for MXL media functions. Status: met, gap, or 
 | NET-6 | met | MediaMTX takes RTSP on `127.0.0.1` only (`src/preview/plan.cpp`). |
 | NET-7 | gap | The scope, the settings and the preview (with `PREVIEW_WHEP_URL` / `PREVIEW_HLS_URL`) are made for an HTTPS proxy under its own name. The NMOS tab sends its IS-05 activation to `NMOS_PORT` of the page's host, which a proxy does not serve. SHOULD: the UI uses absolute paths and does not work under a sub-path. Not tested behind a proxy. |
 | NET-8 | not applicable | There are no uploads. |
-| HLT-1 | met | Only the heartbeats of the renderer and the writer count. |
+| HLT-1 | met | Only the heartbeats of the renderer and the writer count (10 s), `tests/unit/test_api.cpp`. |
 | HLT-2 | met | `tests/integration/nmos_state.py`, `tests/unit/test_api.cpp`. "Registered" means that the Query API has returned the node of this process, not an old record. |
 | HLT-3 | met | The input is not part of it. |
 | HLT-4 | gap | 1200 idle connections to `NMOS_PORT` use up the file descriptors: `/livez` and `/readyz` do not answer until they close. The web port keeps at most 256 connections and answers with 1200 idle clients (`tests/unit/test_http.cpp`, "many idle connections" and "a WebSocket client that stops reading does not stall the server"). Not measured under full CPU load. |
@@ -139,7 +139,7 @@ How mxl-scopes meets the contract for MXL media functions. Status: met, gap, or 
 | WID-6 | met | `web/src/components/WidgetPage.vue`. |
 | WID-7 | met | 320×180. Not checked by a test. |
 | WID-8 | gap | With `controls` the widget has two small selects; the size of its targets was not measured. |
-| WID-9 | gap | It reconnects by itself. While the API or the WebSocket is lost, the line of measurements keeps its last values without a sign in the widget. |
+| WID-9 | met | It reconnects by itself; the line of measurements says "no connection" while the scope does not answer. Checked in the code, not by a test. |
 | WID-10 | met | There is no dangerous action. |
 | WID-11 | met | There is no login. |
 | WID-12 | met | All parameters are optional. |
@@ -175,12 +175,12 @@ How mxl-scopes meets the contract for MXL media functions. Status: met, gap, or 
 | CLS-4 | not applicable | Not a gateway or permanent function. |
 | CLS-5 | not applicable | Not a gateway or permanent function. |
 | CLS-6 | not applicable | Not a replication agent. |
-| REL-1 | met | Tags `X.Y.Z` are never pushed twice (`.github/workflows/container.yaml`). |
+| REL-1 | met | Only full versions, never pushed twice (`.github/workflows/container.yaml`). |
 | REL-2 | met | `CHANGELOG.md`. |
 | REL-3 | met | `.github/workflows/container.yaml`. |
-| REL-4 | met | The image build runs the unit tests; the integration tests run on every pull request and on `main`. |
+| REL-4 | met | The image build runs the unit tests; the integration tests run on every pull request, on `main`, and for a version tag before its image is built. |
 | REL-5 | met | `tests/integration/scope.sh`, `tests/integration/nmos_state.py`. |
-| REL-6 | met | README, SPECIFICATION §10 (metrics), `CHANGELOG.md`, `LICENSE`, `NOTICE`, `deploy/`. |
+| REL-6 | met | README, SPECIFICATION §10 (metrics), `CHANGELOG.md`, `LICENSE`, `NOTICE`, `THIRD_PARTY_LICENSES.md`, `deploy/`. |
 | REL-7 | met | Examples use documentation addresses. The history of the repository is not rewritten. |
 | REL-8 | gap | The release has tag, image digest and the changelog section. Commit, MXL commit, rollback and hardware tests are not listed for every release. |
 | REL-9 | met | In `CHANGELOG.md`. |

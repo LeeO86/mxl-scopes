@@ -1,5 +1,25 @@
 # Changelog
 
+## [Unreleased]
+
+Changes to know before the update:
+
+- **The sender can now really be switched off by NMOS.** IS-05 `master_enable: false` stops writing the output flow and removes it from the disk; `true` writes it again with the same flow id. Before, the sender said "off" and went on. The state survives a restart (`senders.json` in the state directory; older versions ignore the file). The input, the preview and the snapshot go on, and `/readyz` stays 200. A controller that sets `master_enable: false` on the scope now takes it off air.
+- **An output directory of another domain ends the start with exit code 78.** This is when `MXL_OUTPUT_DOMAIN_ID` is set and the `domain_def.json` in `MXL_OUTPUT_DOMAIN_DIR` has another id. Nothing is written there. Before, it was only logged. Without `MXL_OUTPUT_DOMAIN_ID` nothing changes.
+- **`STATE_DIR` now works**, as a second name of `SCOPES_STATE_DIR` in the environment. It was ignored before, so check whether it is set. Both names with different values end the start with 78.
+- **`/livez` answers 503 when a media thread has not moved for 10 s** (was 5 s), with its name in the body and in the log (`media_thread_stalled`). It is 200 during the start.
+- **No more image tags `X.Y` and `X`.** Use the full version. The old ones stay on 1.5.0 and older.
+
+Added:
+
+- Metric `mxl_scopes_sender_enabled{sender}` (0/1), `enabled` in `GET /api/v1/output`, "off by NMOS" in the Status and NMOS tabs, and the log lines `sender_enabled` and `sender_disabled` with the address of the client.
+- `THIRD_PARTY_LICENSES.md`: all third-party software in the image with version, licence and source. The image has the licence texts in `/usr/share/doc/mxl-scopes/`.
+- A release image is only built after all unit and integration tests passed on the tagged commit.
+
+Fixed:
+
+- The line of measurements in the widget says "no connection" while the scope cannot be reached. Before, it kept the last values.
+
 ## 1.5.0 (2026-12-28)
 
 A scope finds its input again in more cases, its output survives an overlap of two instances, and readiness no longer depends on the registry. No setting was renamed or removed.
