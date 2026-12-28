@@ -202,3 +202,31 @@ TEST_CASE("process metrics: CPU, resident memory, start time, open files without
     Fixture f;
     CHECK(f.call("GET", "/metrics").body.find("\nprocess_resident_memory_bytes ") != std::string::npos);
 }
+
+TEST_CASE("JSON nested too deeply is refused, not parsed")
+{
+    auto const repeat = [](std::string const& part, int count) {
+        std::string out;
+        for (int i = 0; i < count; ++i)
+        {
+            out += part;
+        }
+        return out;
+    };
+    auto const problem = [](std::string const& body) {
+        std::string error;
+        json::parse(body, error);
+        return error;
+    };
+    CHECK_FALSE(problem(repeat("[", 100000)).empty());
+    CHECK_FALSE(problem(repeat("{\"a\":", 60000)).empty());
+    CHECK(problem(repeat("[", 64) + repeat("]", 64)).empty());
+    CHECK_FALSE(problem(repeat("[", 65) + repeat("]", 65)).empty());
+    // Brackets in a string and next to each other do not count.
+    CHECK(problem("[\"\\\"" + repeat("[", 1000) + "\"]").empty());
+    CHECK(problem("[" + repeat("[],", 1000) + "[]]").empty());
+    Fixture f;
+    CHECK(f.call("PUT", "/api/v1/config", repeat("[", 100000)).status == 400);
+    CHECK(f.call("PATCH", "/api/v1/scope", repeat("[", 100000)).status == 400);
+    CHECK(f.call("POST", "/api/v1/config/import", repeat("{\"a\":", 60000)).status == 400);
+}

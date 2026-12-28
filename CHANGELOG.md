@@ -12,6 +12,8 @@
 - **The output domain came back only when the output flow was open.** When it was removed in the moment the output format changed, or before the flow was made, the scope never created it again; and when only `domain_def.json` was removed, nobody noticed (new log `output_domain_lost`).
 - The output domain is removed at the end only when its `domain_def.json` has the id of this instance (whatever its label) and no other domain is below it. In a directory with another id no left-over flows are cleaned up.
 - Flow files that were copied by another tool (nobody writes them) were opened about 50 times a second, each time with a log line. They are now opened again every 2 s, and at once when they are replaced.
+- **A request with very deep JSON could end the process.** JSON with more than 64 nested levels is now refused (400).
+- Many idle connections could keep the probes from answering. The web server keeps at most 256 connections and closes the quietest one for a new one.
 - `input_grains_skipped_total` missed some grains when the writer of the input left out grains.
 - **NMOS after a change of the output format or rate**: the list of flows had an empty entry, the source kept the old rate, and the sender's constraints still named the old flow.
 - NMOS: `auto` in a PATCH on the sender gave an empty flow and a zero domain; it now gives the flow the scope writes.

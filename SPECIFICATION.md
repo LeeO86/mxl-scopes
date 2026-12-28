@@ -565,6 +565,8 @@ Startup: validate config (else 78) → state directory → SIMD level → own pr
 | Writer late | counted; it never waits for the renderer |
 | MediaMTX or publish fails | preview `error`, reconnect every 2 s; own child restarts with backoff; not part of readiness |
 | NVENC unavailable | x264, logged once |
+| JSON with more than 64 nested levels | 400, never parsed |
+| More than 256 open HTTP connections | the one that is quiet for longest is closed, a WebSocket last |
 | Requested SIMD level missing | next level below, warning |
 | Registry down | keeps running; `/readyz` stays 200 once the node was registered, `nmos_registered` false |
 | Kernel TAI offset not 37 s | keeps running; log `timing_untrusted`, `timing_trusted` 0 (every grain index is off) |
