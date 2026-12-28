@@ -338,6 +338,11 @@ struct MediaIo::Impl
         {
             if (*existing != domainId)
             {
+                if (config.outputDomainIdSet)
+                {
+                    throw ConfigError("the output domain " + config.outputDomainDir + " has the id " + *existing + ", not MXL_OUTPUT_DOMAIN_ID " + domainId +
+                                      ": nothing is written there");
+                }
                 logError("domain_id_mismatch", {{"path", defPath.string()}, {"file", *existing}, {"configured", domainId}});
             }
             domainId = *existing;

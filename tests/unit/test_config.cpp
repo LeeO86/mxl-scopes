@@ -261,3 +261,38 @@ TEST_CASE("a state file that cannot be written keeps its old content")
     CHECK(content() == "good");
     fs::remove_all(dir);
 }
+
+TEST_CASE("STATE_DIR is a second name of SCOPES_STATE_DIR")
+{
+    std::map<std::string, std::string> const base{{"HOST_ID", "test"}, {"NMOS_HOST_ADDRESS", "192.0.2.1"}};
+    auto const with = [&](std::map<std::string, std::string> more) {
+        more.insert(base.begin(), base.end());
+        return ConfigStore(more);
+    };
+    CHECK(with({{"STATE_DIR", "/a"}}).effectiveConfig().stateDir == "/a");
+    CHECK(with({{"STATE_DIR", "/a"}}).sourceOf("SCOPES_STATE_DIR") == SettingSource::Env);
+    CHECK(with({{"STATE_DIR", "/a"}, {"SCOPES_STATE_DIR", "/a"}}).effectiveConfig().stateDir == "/a");
+    CHECK_THROWS_AS(with({{"STATE_DIR", "/a"}, {"SCOPES_STATE_DIR", "/b"}}), ConfigError);
+}
+
+TEST_CASE("yes/no settings and the log level take only known words")
+{
+    std::map<std::string, std::string> const base{{"HOST_ID", "test"}, {"NMOS_HOST_ADDRESS", "192.0.2.1"}};
+    auto const load = [&](char const* key, std::string const& value) {
+        auto env = base;
+        env[key] = value;
+        return loadConfig(env, {});
+    };
+    for (char const* yes : {"true", "1", "yes", "ON"})
+    {
+        CHECK(load("MXL_CLEANUP_ON_EXIT", yes).cleanupOnExit);
+    }
+    for (char const* no : {"False", "0", "no", "off"})
+    {
+        CHECK_FALSE(load("NMOS_ENABLE", no).nmosEnable);
+    }
+    for (char const* key : {"SCOPES_CAPTION", "SCOPES_OUTPUT_KEY", "MXL_CLEANUP_ON_EXIT", "NMOS_ENABLE", "NMOS_DNS_SD", "WEB_ENABLE", "LOG_LEVEL"})
+    {
+        CHECK_THROWS_WITH_AS(load(key, "maybe"), doctest::Contains(key), ConfigError);
+    }
+}

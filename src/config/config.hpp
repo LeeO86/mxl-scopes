@@ -78,6 +78,8 @@ struct Config
     std::string scanPath = "/Volumes/mxl";
     std::string outputDomainDir;
     std::string outputDomainId;
+    // MXL_OUTPUT_DOMAIN_ID is set (else the id comes from the seed).
+    bool outputDomainIdSet = false;
     std::uint64_t historyNs = 200000000;
     bool cleanupOnExit = false;
     bool nmosEnable = true;

@@ -68,6 +68,14 @@ char const* settingSourceName(SettingSource source)
 ConfigStore::ConfigStore(std::map<std::string, std::string> env)
     : env_(std::move(env))
 {
+    // STATE_DIR is a second name of SCOPES_STATE_DIR in the environment.
+    if (auto const it = env_.find("STATE_DIR"); it != env_.end())
+    {
+        if (env_.emplace("SCOPES_STATE_DIR", it->second).first->second != it->second)
+        {
+            throw ConfigError("SCOPES_STATE_DIR and STATE_DIR are two names of one setting and have different values");
+        }
+    }
     if (auto const it = env_.find("SCOPES_CONFIG_FILE"); it != env_.end() && !it->second.empty())
     {
         useFile(it->second);
