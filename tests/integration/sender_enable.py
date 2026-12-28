@@ -89,6 +89,8 @@ def differences(want):
     sender = get("/api/v1/info")["sender_id"]
     active, staged = (get(f"/x-nmos/connection/v1.2/single/senders/{sender}/{name}", WEB + 1000) for name in ("active", "staged"))
     item = get(f"/x-nmos/node/v1.3/senders/{sender}", WEB + 1000)
+    if "transport_params" not in active or "transport_params" not in staged or "subscription" not in item:
+        return ["the sender is not in NMOS yet"]  # it follows the first flow within about 100 ms
     status = get("/api/v1/output")
     flow = active["transport_params"][0]["mxl_flow_id"]
     said = {"active": active["master_enable"], "staged": staged["master_enable"], "IS-04": item["subscription"]["active"], "disk": on_disk(flow),
