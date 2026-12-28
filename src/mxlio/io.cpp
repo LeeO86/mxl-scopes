@@ -24,6 +24,7 @@
 #include <fstream>
 #include <thread>
 #include <tuple>
+#include <utility>
 
 #include <fcntl.h>
 #include <sys/file.h>
@@ -42,6 +43,9 @@ constexpr int kMaxBackoffMs = 2000;
 constexpr std::uint64_t kDeadFlowNs = 1'000'000'000;
 // A copy whose newest grain is younger than this is alive.
 constexpr std::uint64_t kLiveCopyNs = 500'000'000;
+// MXL called a flow invalid and the file on disk is still the same one (flow files copied by another tool):
+// open it again only this often.
+constexpr std::uint64_t kInvalidRetryNs = 2'000'000'000;
 // The first grain read from a flow counts as new only when it is not older than this; a dead flow's
 // last grain must not show as a running input.
 constexpr std::uint64_t kStaleGrainNs = 1'000'000'000;
@@ -103,6 +107,17 @@ std::string readFlowDef(mxlInstance instance, std::string const& flowId)
     }
     buffer.resize(std::strlen(buffer.c_str()));
     return buffer;
+}
+
+// Device and inode of a flow's data file, zeros when there is none.
+std::pair<dev_t, ino_t> flowFile(std::string const& domainDir, std::string const& flowId)
+{
+    struct stat info{};
+    if (::stat((std::filesystem::path(domainDir) / (flowId + ".mxl-flow") / "data").c_str(), &info) != 0)
+    {
+        return {};
+    }
+    return {info.st_dev, info.st_ino};
 }
 
 // The files of a killed writer stay, so "the directory exists" does not say that the flow is alive. Returns
@@ -390,6 +405,10 @@ struct MediaIo::Impl
         std::uint64_t lastSign = 0;
         // The directory of the copy of the flow found alive, when several have the routed domain id.
         std::string livePath;
+        // The open flow's file, and the one MXL last called invalid.
+        std::pair<dev_t, ino_t> openFile;
+        std::pair<dev_t, ino_t> invalidFile;
+        std::uint64_t invalidAt = 0;
         // Lines of one grain (half the frame for an interlaced flow) and grains per update.
         int grainRows = 0;
         int fields = 1;
@@ -643,6 +662,15 @@ struct MediaIo::Impl
             }
             if (reader == nullptr)
             {
+                openFile = flowFile(openDomainPath, route.flowId);
+                if (openFile.second != 0 && openFile == invalidFile && mxlGetTime() < invalidAt + kInvalidRetryNs)
+                {
+                    if (!lookForCopy())
+                    {
+                        toWaiting("no_grain");
+                    }
+                    continue;
+                }
                 if (mxlCreateFlowReader(instance, route.flowId.c_str(), nullptr, &reader) != MXL_STATUS_OK)
                 {
                     reader = nullptr;
@@ -797,6 +825,8 @@ struct MediaIo::Impl
                 ++view.resyncs;
                 metrics.inc("input_resyncs_total", {});
                 closeReader();
+                invalidFile = openFile;
+                invalidAt = mxlGetTime();
                 continue;
             }
             auto const now = mxlGetTime();

@@ -12,6 +12,7 @@ run again with a long hold time, and all of them with SCOPES_ACCUMULATE=all.
 
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -297,6 +298,34 @@ def two_dead(writer, hold_ms):
     return NEW_Y
 
 
+def copied(writer, hold_ms):
+    """The flow's files are a copy made by another tool: nobody writes them, and MXL calls them invalid at every read."""
+    end(writer)
+    shutil.copytree(f"{source}/{VIDEO}.mxl-flow", work + "/copy")
+    flow_away()
+    os.rename(work + "/copy", f"{source}/{VIDEO}.mxl-flow")
+    gone(0, hold_ms)
+    before = metric("input_resyncs_total")
+    time.sleep(5)
+    opened = metric("input_resyncs_total") - before
+    if opened > 4:
+        raise AssertionError(f"opened {opened:.0f} times in 5 s")
+
+
+def copied_replaced(writer, hold_ms):
+    copied(writer, hold_ms)
+    flow_away()
+    write(NEW_Y)
+    return NEW_Y
+
+
+def copied_mirror(writer, hold_ms):
+    copied(writer, hold_ms)
+    make_domain(other, DOMAIN_ID, mirror=True)
+    write(NEW_Y, domain=other)
+    return NEW_Y
+
+
 def dead_flow(writer, hold_ms):
     """Routed to a flow whose writer was killed long ago: its last picture never shows as a running input."""
     route(False)
@@ -314,7 +343,7 @@ def dead_flow(writer, hold_ms):
 
 
 AT_ONCE = [replaced, replaced_slower, replaced_raster, replaced_interlaced, replaced_after_invalid, renamed, same_activation]
-CASES = [pause, deleted] + AT_ONCE + [refused, killed, domain_gone, domain_gone_long, off_on, other_domain, late_source, moved_to_mirror, moved_from_mirror, there_and_back, two_dead, dead_flow]
+CASES = [pause, deleted] + AT_ONCE + [refused, killed, domain_gone, domain_gone_long, off_on, other_domain, late_source, moved_to_mirror, moved_from_mirror, there_and_back, two_dead, copied_replaced, copied_mirror, dead_flow]
 
 
 def stop_writers():
