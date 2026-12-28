@@ -39,6 +39,18 @@ void AppState::setRoute(Route route)
     route_ = std::move(route);
 }
 
+bool AppState::senderEnabled() const
+{
+    std::lock_guard lock{mutex_};
+    return senderEnabled_;
+}
+
+void AppState::setSenderEnabled(bool enabled)
+{
+    std::lock_guard lock{mutex_};
+    senderEnabled_ = enabled;
+}
+
 InputView AppState::input() const
 {
     std::lock_guard lock{mutex_};
@@ -239,5 +251,33 @@ bool saveRoute(std::string const& stateDir, Route const& route)
     static std::mutex order;
     std::lock_guard lock{order};
     return writeFileAtomic((std::filesystem::path(stateDir) / "routes.json").string(), routeJson(route) + "\n");
+}
+
+bool loadSenderEnabled(std::string const& stateDir)
+{
+    std::ifstream in(std::filesystem::path(stateDir) / "senders.json");
+    if (!in)
+    {
+        return true;
+    }
+    std::string const body((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::string error;
+    auto const root = json::parse(body, error);
+    if (error.empty() && root.is<picojson::object>() && root.get("senders").is<picojson::array>())
+    {
+        auto const& senders = root.get("senders").get<picojson::array>();
+        if (!senders.empty() && senders[0].is<picojson::object>() && senders[0].get("enable").is<bool>())
+        {
+            return senders[0].get("enable").get<bool>();
+        }
+    }
+    logWarn("senders_unreadable", {{"error", error}});
+    return true;
+}
+
+bool saveSenderEnabled(std::string const& stateDir, bool enabled)
+{
+    return writeFileAtomic((std::filesystem::path(stateDir) / "senders.json").string(),
+        std::string("{\"senders\":[{\"output\":1,\"video\":true,\"enable\":") + (enabled ? "true" : "false") + "}]}\n");
 }
 } // namespace scopes

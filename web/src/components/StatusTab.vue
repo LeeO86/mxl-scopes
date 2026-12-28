@@ -56,7 +56,7 @@ const simd = computed(() => live.info?.simd);
       </dl>
     </div>
     <div class="panel">
-      <h3>Output</h3>
+      <h3>Output <Pill v-if="st && !st.output.enabled" text="off by NMOS" kind="warn" /></h3>
       <dl v-if="st" class="kv">
         <dt>Frames</dt>
         <dd>{{ st.output.frames }}</dd>

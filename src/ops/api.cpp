@@ -136,7 +136,7 @@ bool Api::ready(std::string* reason) const
         }
         return false;
     }
-    if (!state_.output().writing)
+    if (auto const output = state_.output(); !output.writing && output.enabled)
     {
         if (reason != nullptr)
         {
@@ -199,7 +199,7 @@ std::string Api::outputJson() const
     std::ostringstream out;
     out << "{\"flow_id\":" << (o.flowId.empty() ? "null" : quote(o.flowId)) << ",\"domain_id\":" << quote(o.domainId) << ",\"width\":" << o.width
         << ",\"height\":" << o.height << ",\"rate\":" << quote(rateText(o.rateNum, o.rateDen)) << ",\"media_type\":"
-        << quote(o.key ? "video/v210a" : "video/v210") << ",\"key\":" << boolean(o.key) << ",\"writing\":" << boolean(o.writing)
+        << quote(o.key ? "video/v210a" : "video/v210") << ",\"key\":" << boolean(o.key) << ",\"enabled\":" << boolean(o.enabled) << ",\"writing\":" << boolean(o.writing)
         << ",\"frames\":" << o.frames << ",\"late\":" << o.late << ",\"missed\":" << o.missed;
     // Where the plot sits in the raster (§5.2), for tests and tools that sample the output.
     // The layout of the picture on the output (its mode), else of the current settings.

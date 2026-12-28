@@ -1111,6 +1111,10 @@ struct MediaIo::Impl
         };
         std::vector<SlotRecord> slots;
         std::vector<std::uint8_t> black;
+        // IS-05 can switch the sender off (§7.1): no flow then. The picture goes into this buffer, a ring of
+        // one slot, for the preview and the snapshot.
+        bool enabled = state.senderEnabled();
+        std::vector<std::uint8_t> offPicture;
         std::uint8_t const* previous = nullptr;
         std::uint64_t previousIndex = 0;
         auto nextSnapshot = std::chrono::steady_clock::now();
@@ -1192,14 +1196,19 @@ struct MediaIo::Impl
             auto const description = modeTitle(announcedMode);
             auto const def = videoFlowDefinition(flowId, description, announcedMode, output.width, output.height, rate, output.key);
             auto const flowDir = std::filesystem::path(config.outputDomainDir) / (flowId + ".mxl-flow");
-            removeHalfFlow(flowDir);
             mxlFlowConfigInfo flowConfig{};
-            if (mxlCreateFlowWriter(instance, def.c_str(), "{\"maxCommitBatchSizeHint\":1}", &writer, &flowConfig, nullptr) != MXL_STATUS_OK)
+            if (enabled)
+            {
+                removeHalfFlow(flowDir);
+            }
+            if (enabled && mxlCreateFlowWriter(instance, def.c_str(), "{\"maxCommitBatchSizeHint\":1}", &writer, &flowConfig, nullptr) != MXL_STATUS_OK)
             {
                 writer = nullptr;
                 logError("output_flow_failed", {{"flow", flowId}});
             }
-            grainCount = writer != nullptr ? flowConfig.discrete.grainCount : 0;
+            auto const pictureBytes = (v210RowBytes(output.width) + (output.key ? alphaRowBytes(output.width) : 0)) * static_cast<std::size_t>(output.height);
+            offPicture = std::vector<std::uint8_t>(enabled ? 0 : pictureBytes);
+            grainCount = !enabled ? 1 : writer != nullptr ? flowConfig.discrete.grainCount : 0;
             flowFile = (flowDir / "data").string();
             flowFd = writer != nullptr ? ::open(flowFile.c_str(), O_RDONLY | O_CLOEXEC) : -1;
             flowIdentity = writer != nullptr ? fileIdentity(flowFile) : std::pair<std::uint64_t, std::uint64_t>{0, 0};
@@ -1210,15 +1219,16 @@ struct MediaIo::Impl
             view.flowId = flowId;
             view.rateNum = rate.num;
             view.rateDen = rate.den;
+            view.enabled = enabled;
             view.writing = writer != nullptr;
             state.setOutput(view);
-            logInfo("output_flow", {{"flow", flowId}, {"format", token}});
+            logInfo("output_flow", {{"flow", flowId}, {"format", token}, {"sender", enabled ? "on" : "off"}});
             std::function<void(OutputFlow const&)> callback;
             {
                 std::lock_guard lock{flowMu};
                 callback = onFlow;
             }
-            if (callback && writer != nullptr)
+            if (callback && (writer != nullptr || !enabled))
             {
                 callback(OutputFlow{flowId, output.width, output.height, rate, description, announcedMode, output.key});
             }
@@ -1229,7 +1239,7 @@ struct MediaIo::Impl
         while (run.load())
         {
             state.beatWriter(mxlGetTime());
-            if (auto const checkNow = std::chrono::steady_clock::now(); writer != nullptr && checkNow >= nextFlowCheck)
+            if (auto const checkNow = std::chrono::steady_clock::now(); (writer != nullptr || !enabled) && checkNow >= nextFlowCheck)
             {
                 nextFlowCheck = checkNow + std::chrono::seconds(1);
                 bool const domainGone = !std::filesystem::exists(std::filesystem::path(config.outputDomainDir) / "domain_def.json");
@@ -1239,7 +1249,7 @@ struct MediaIo::Impl
                     logWarn("output_domain_lost", {{"domain", config.outputDomainDir}});
                     restoreDomain();
                 }
-                if (auto const now = fileIdentity(flowFile); now.second == 0 || now != flowIdentity)
+                if (auto const now = fileIdentity(flowFile); writer != nullptr && (now.second == 0 || now != flowIdentity))
                 {
                     logWarn("output_flow_lost", {{"flow", view.flowId}, {"domain", config.outputDomainDir}, {"domain_removed", domainGone ? "true" : "false"}});
                     metrics.inc("output_flow_restored_total", {});
@@ -1254,6 +1264,7 @@ struct MediaIo::Impl
                         // Try again in a second.
                         while (run.load() && instance == nullptr)
                         {
+                            state.beatWriter(mxlGetTime());
                             std::this_thread::sleep_for(std::chrono::seconds(1));
                             instance = restoreDomain() ? mxlCreateInstance(config.outputDomainDir.c_str(), nullptr) : nullptr;
                         }
@@ -1270,6 +1281,14 @@ struct MediaIo::Impl
                         logInfo("output_flow_restored", {{"flow", view.flowId}});
                     }
                 }
+            }
+            if (state.senderEnabled() != enabled)
+            {
+                // IS-05 switched the sender: the flow goes from the disk, or comes back with its id.
+                enabled = !enabled;
+                restoreDomain();
+                open();
+                index = mxlGetCurrentIndex(&mxlRate);
             }
             if (auto const next = state.outputSettings(); !(next == output))
             {
@@ -1291,11 +1310,14 @@ struct MediaIo::Impl
             auto const nowIndex = mxlGetCurrentIndex(&mxlRate);
             if (nowIndex != MXL_UNDEFINED_INDEX && nowIndex > index)
             {
-                auto const skipped = nowIndex - index;
-                view.missed += skipped;
-                view.late += skipped;
-                metrics.inc("output_frames_missed_total", {}, static_cast<double>(skipped));
-                metrics.inc("output_frames_late_total", {}, static_cast<double>(skipped));
+                if (enabled)
+                {
+                    auto const skipped = nowIndex - index;
+                    view.missed += skipped;
+                    view.late += skipped;
+                    metrics.inc("output_frames_missed_total", {}, static_cast<double>(skipped));
+                    metrics.inc("output_frames_late_total", {}, static_cast<double>(skipped));
+                }
                 index = nowIndex;
             }
             auto const when = mxlIndexToTimestamp(&mxlRate, index);
@@ -1303,13 +1325,13 @@ struct MediaIo::Impl
             {
                 mxlSleepUntil(when);
             }
-            if (writer != nullptr)
+            if (writer != nullptr || !enabled)
             {
                 mxlGrainInfo grain{};
-                std::uint8_t* payload = nullptr;
+                std::uint8_t* payload = enabled ? nullptr : offPicture.data();
                 auto const fillBytes = v210RowBytes(output.width) * static_cast<std::size_t>(output.height);
                 auto const pictureBytes = fillBytes + (output.key ? alphaRowBytes(output.width) * static_cast<std::size_t>(output.height) : 0);
-                if (mxlFlowWriterOpenGrain(writer, index, &grain, &payload) == MXL_STATUS_OK && payload != nullptr && grain.grainSize >= pictureBytes)
+                if (!enabled || (mxlFlowWriterOpenGrain(writer, index, &grain, &payload) == MXL_STATUS_OK && payload != nullptr && grain.grainSize >= pictureBytes))
                 {
                     if (auto* job = jobs.take(); job != nullptr)
                     {
@@ -1393,9 +1415,12 @@ struct MediaIo::Impl
                     }
                     previous = payload;
                     previousIndex = index;
-                    grain.validSlices = grain.totalSlices;
-                    grain.flags = 0;
-                    mxlFlowWriterCommitGrain(writer, &grain);
+                    if (enabled)
+                    {
+                        grain.validSlices = grain.totalSlices;
+                        grain.flags = 0;
+                        mxlFlowWriterCommitGrain(writer, &grain);
+                    }
                     // The snapshot for GET /api/v1/snapshot.png and the preview (§2.5): at the preview
                     // rate while it runs, else twice a second; copied only when the picture changed,
                     // after the commit (the grain is out on time first), into one of three buffers
@@ -1429,15 +1454,18 @@ struct MediaIo::Impl
                             state.setSnapshot(*free);
                         }
                     }
-                    ++view.frames;
-                    metrics.inc("output_frames_total", {});
+                    if (enabled)
+                    {
+                        ++view.frames;
+                        metrics.inc("output_frames_total", {});
+                    }
                 }
                 else
                 {
                     ++view.missed;
                     metrics.inc("output_frames_missed_total", {});
                 }
-                if (mxlGetTime() > mxlIndexToTimestamp(&mxlRate, index + 1))
+                if (enabled && mxlGetTime() > mxlIndexToTimestamp(&mxlRate, index + 1))
                 {
                     ++view.late;
                     metrics.inc("output_frames_late_total", {});
@@ -1454,7 +1482,7 @@ struct MediaIo::Impl
             }
             state.setOutput(view);
             ++index;
-            if (auto const mode = state.settings()->mode; mode != announcedMode && writer != nullptr)
+            if (auto const mode = state.settings()->mode; mode != announcedMode && (writer != nullptr || !enabled))
             {
                 // The MXL flow_def.json keeps the description it was created with; NMOS follows.
                 announcedMode = mode;

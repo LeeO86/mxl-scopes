@@ -54,6 +54,8 @@ struct OutputView
     int rateNum = 0;
     int rateDen = 1;
     bool key = false;
+    // False while IS-05 has switched the sender off: no flow, on purpose.
+    bool enabled = true;
     bool writing = false;
     std::uint64_t frames = 0;
     std::uint64_t late = 0;
@@ -105,6 +107,10 @@ public:
     // Applies and persists the route (IS-05 or the restored routes.json).
     void setRoute(Route route);
 
+    // IS-05 master_enable of the sender (§7.1), from an activation or the restored senders.json.
+    [[nodiscard]] bool senderEnabled() const;
+    void setSenderEnabled(bool enabled);
+
     [[nodiscard]] InputView input() const;
     void setInput(InputView view);
     [[nodiscard]] OutputView output() const;
@@ -137,6 +143,7 @@ private:
     std::shared_ptr<DisplaySettings const> settings_;
     OutputSettings outputSettings_;
     Route route_;
+    bool senderEnabled_ = true;
     InputView input_;
     OutputView output_;
     RendererView renderer_;
@@ -153,5 +160,8 @@ private:
 // routes.json in the state directory (§6): {"routes":[{"input":1,"video":true,...}]}.
 std::optional<Route> loadRoute(std::string const& stateDir);
 bool saveRoute(std::string const& stateDir, Route const& route);
+// senders.json in the state directory (§7.1): the sender's master_enable; true when there is no file.
+bool loadSenderEnabled(std::string const& stateDir);
+bool saveSenderEnabled(std::string const& stateDir, bool enabled);
 std::string routeJson(Route const& route);
 } // namespace scopes

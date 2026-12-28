@@ -17,7 +17,11 @@ class NmosNode
 public:
     using RouteFn = std::function<void(Route const& route)>;
 
-    NmosNode(Config config, RouteFn route);
+    // IS-05 master_enable of the sender: called for every change, with the address of the client.
+    using SenderFn = std::function<void(bool enable, std::string const& client)>;
+
+    // `senderEnabled`: the state at the start.
+    NmosNode(Config config, RouteFn route, SenderFn sender, bool senderEnabled);
     ~NmosNode();
 
     void start();

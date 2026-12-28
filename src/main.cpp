@@ -141,6 +141,13 @@ int main(int argc, char** argv)
             state.setRoute(*restored);
             scopes::logInfo("route_restored", {{"enable", restored->enable ? "true" : "false"}, {"flow", restored->flowId}});
         }
+        // Without NMOS nobody could switch the sender on again.
+        state.setSenderEnabled(!config.nmosEnable || scopes::loadSenderEnabled(config.stateDir));
+        metrics.set("sender_enabled", {{"sender", "Scopes Out Video"}}, state.senderEnabled() ? 1 : 0);
+        if (!state.senderEnabled())
+        {
+            scopes::logInfo("sender_restored", {{"sender", "Scopes Out Video"}, {"enabled", "false"}});
+        }
         scopes::MediaIo io(config, state, metrics, simd.level);
         scopes::NmosNode node(config, [&](scopes::Route const& route) {
             state.setRoute(route);
@@ -149,7 +156,14 @@ int main(int argc, char** argv)
                 scopes::logError("routes_save_failed", {{"path", config.stateDir}});
             }
             metrics.inc("nmos_activations_total", {});
-        });
+        },
+            [&](bool enable, std::string const& client) {
+                scopes::logInfo(enable ? "sender_enabled" : "sender_disabled", {{"sender", "Scopes Out Video"}, {"client", client}});
+                state.setSenderEnabled(enable);
+                metrics.set("sender_enabled", {{"sender", "Scopes Out Video"}}, enable ? 1 : 0);
+                scopes::saveSenderEnabled(config.stateDir, enable);
+            },
+            state.senderEnabled());
         io.setFlowCallback([&](scopes::OutputFlow const& flow) { node.setOutputFlow(flow, io.domainId()); });
         scopes::Api api(config, store, state, metrics, scopes::BuildInfo{simd, kNmosCompiled});
         api.setIndexPage(std::string(scopes::webui::indexHtml()));
