@@ -557,6 +557,7 @@ Startup: validate config (else 78) → state directory → SIMD level → own pr
 | Output domain or flow removed | the writer checks `domain_def.json` and the device and inode of the flow's data file once a second, also while it has no flow; what is gone or another one it writes again (same domain id, same flow id), logs `output_domain_lost`, `output_flow_lost` and `output_flow_restored`, counts `output_flow_restored_total` |
 | Writer restarts the input flow | re-open (as mxl-multiviewer §5.3), whatever the rate or raster of the new one; `input_resyncs_total` |
 | No new grain for 1 s, and another directory with the same domain id has the flow with a grain younger than 500 ms | that one is opened (a killed writer leaves its files; two dead copies are not swapped); looked for once a second; log `input_other_domain`. The first grain of a newly opened flow counts only when it is younger than 1 s |
+| MXL calls the flow invalid and its data file is still the same one (copied files) | opened again every 2 s, at once when the file is another one; a live copy with the same domain id is looked for |
 | Input not v210/v210a, or outside the caps | `format_mismatch`; output shows `FORMAT`; nothing is analysed |
 | Input format change | reconfigure at the next update; output unchanged |
 | Renderer slower than the update rate | ticks skipped and counted; output keeps its rate |
