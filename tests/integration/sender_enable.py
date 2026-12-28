@@ -8,6 +8,7 @@ and the scope stays ready. Two readers have the flow open: the scope's own input
 twice the same, a restart while off, a new output format while off, the domain removed while off.
 """
 
+import http.client
 import json
 import os
 import signal
@@ -27,7 +28,7 @@ output = root + "/scopes"
 failed = []
 
 
-def http(path, port=WEB, method="GET", body=None):
+def call(path, port=WEB, method="GET", body=None):
     request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", method=method, headers={"Content-Type": "application/json"},
                                      data=None if body is None else json.dumps(body).encode())
     try:
@@ -40,7 +41,7 @@ def http(path, port=WEB, method="GET", body=None):
 
 
 def get(path, port=WEB):
-    return json.loads(http(path, port)[1])
+    return json.loads(call(path, port)[1])
 
 
 def wait_for(check, seconds):
@@ -63,8 +64,8 @@ def start(port=WEB, seed="sender-enable", directory=output):
                SCOPES_PREVIEW_MODE="off", NMOS_ENABLE="true", NMOS_REGISTRY_ADDRESS="", NMOS_PORT=str(port + 1000),
                NMOS_SEED=seed, WEB_PORT=str(port), MXL_CLEANUP_ON_EXIT="false")
     process = subprocess.Popen([BIN], env=env, stdout=log, stderr=log)
-    if wait_for(lambda: http("/readyz", port)[0] == 200, 15) is None:
-        expect("ready after the start", False, http("/readyz", port))
+    if wait_for(lambda: call("/readyz", port)[0] == 200, 15) is None:
+        expect("ready after the start", False, call("/readyz", port))
     return process
 
 
@@ -74,11 +75,19 @@ def stop(process):
 
 
 def patch(kind, item, body, port=WEB):
-    return http(f"/x-nmos/connection/v1.2/single/{kind}/{item}/staged", port + 1000, "PATCH", {"activation": {"mode": "activate_immediate"}, **body})[0]
+    return call(f"/x-nmos/connection/v1.2/single/{kind}/{item}/staged", port + 1000, "PATCH", {"activation": {"mode": "activate_immediate"}, **body})[0]
 
 
 def switch(enable):
     return patch("senders", get("/api/v1/info")["sender_id"], {"master_enable": enable})
+
+
+def staged_from(address, body):
+    connection = http.client.HTTPConnection("127.0.0.1", WEB + 1000, timeout=5, source_address=(address, 0))
+    connection.request("PATCH", f"/x-nmos/connection/v1.2/single/senders/{get('/api/v1/info')['sender_id']}/staged", json.dumps(body), {"Content-Type": "application/json"})
+    status = connection.getresponse().status
+    connection.close()
+    return status
 
 
 def on_disk(flow):
@@ -95,7 +104,7 @@ def differences(want):
     flow = active["transport_params"][0]["mxl_flow_id"]
     said = {"active": active["master_enable"], "staged": staged["master_enable"], "IS-04": item["subscription"]["active"], "disk": on_disk(flow),
             "enabled": status.get("enabled"), "writing": status["writing"],
-            "metric": f'mxl_scopes_sender_enabled{{sender="Scopes Out Video"}} {int(want)}\n'.encode() in http("/metrics")[1] and want}
+            "metric": f'mxl_scopes_sender_enabled{{sender="Scopes Out Video"}} {int(want)}\n'.encode() in call("/metrics")[1] and want}
     same = item["flow_id"] == status["flow_id"] == flow and get(f"/x-nmos/node/v1.3/flows/{flow}", WEB + 1000).get("id") == flow
     return [] if same and all(value is want for value in said.values()) else [said, item["flow_id"], status["flow_id"], flow]
 
@@ -103,7 +112,7 @@ def differences(want):
 def agree(when, want):
     wait_for(lambda: not differences(want), 1)
     expect(when, not differences(want), differences(want))
-    expect(f"{when}: ready", http("/readyz")[0] == 200, http("/readyz"))
+    expect(f"{when}: ready", call("/readyz")[0] == 200, call("/readyz"))
 
 
 def frames():
@@ -129,9 +138,9 @@ def main():
         expect("PATCH false", switch(False) == 200)
         agree("off", False)
         before, late = frames(), get("/api/v1/output")["late"]
-        picture = http("/api/v1/snapshot.png")
-        http("/api/v1/scope", method="PATCH", body={"mode": "vectorscope"})
-        expect("the picture goes on while off", picture[0] == 200 and wait_for(lambda: http("/api/v1/snapshot.png")[1] != picture[1], 3) is not None)
+        picture = call("/api/v1/snapshot.png")
+        call("/api/v1/scope", method="PATCH", body={"mode": "vectorscope"})
+        expect("the picture goes on while off", picture[0] == 200 and wait_for(lambda: call("/api/v1/snapshot.png")[1] != picture[1], 3) is not None)
         expect("both readers see no signal", wait_for(lambda: not running(WEB) and not running(READER), 3) is not None)
         expect("no frames are counted, none is late", frames() == before and get("/api/v1/output")["late"] == late)
         expect("PATCH false again", switch(False) == 200)
@@ -149,7 +158,7 @@ def main():
 
         switch(False)
         agree("off for the format change", False)
-        http("/api/v1/config", method="PUT", body={"SCOPES_OUTPUT_FORMAT": "1280x720"})
+        call("/api/v1/config", method="PUT", body={"SCOPES_OUTPUT_FORMAT": "1280x720"})
         expect("a new flow id", wait_for(lambda: get("/api/v1/output")["flow_id"] != flow, 2) is not None)
         agree("off after a new format", False)
 
@@ -165,10 +174,16 @@ def main():
         stop(scope)
         scope = start()
         agree("on after another restart", True)
+        later = {"master_enable": False, "activation": {"mode": "activate_scheduled_relative", "requested_time": "2:0"}}
+        answers = staged_from("127.0.0.2", later), staged_from("127.0.0.3", {"master_enable": True})
+        expect("off is scheduled, another client is refused meanwhile", answers == (202, 423), answers)
+        expect("still on until then", get("/api/v1/output")["writing"] and on_disk(get("/api/v1/output")["flow_id"]))
+        wait_for(lambda: not get("/api/v1/output")["enabled"], 4)
+        agree("off at the scheduled time", False)
         stop(scope)
         with open(work + "/scopes.log") as text:
             lines = [json.loads(line) for line in text if '"sender_enabled"' in line or '"sender_disabled"' in line]
-        expect("every change is logged once, with the client", len(lines) == 4 and all("127.0.0.1" in json.dumps(line) for line in lines), lines)
+        expect("every change is logged once, with the client", [line["client"] for line in lines] == ["127.0.0.1"] * 4 + ["127.0.0.2"], lines)
     finally:
         for process in (scope, reader):
             if process.poll() is None:

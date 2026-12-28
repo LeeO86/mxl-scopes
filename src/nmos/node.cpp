@@ -384,8 +384,23 @@ void NmosNode::start()
                             if ((request.method() == web::http::methods::PATCH && path.find(impl_->ids.sender) != std::string::npos) ||
                                 (request.method() == web::http::methods::POST && path.find("/bulk/senders") != std::string::npos))
                             {
-                                std::lock_guard lock{impl_->clientMu};
-                                impl_->client = su(request.remote_address());
+                                // A scheduled activation waits: it keeps the client that made it (others are refused
+                                // until it is cancelled).
+                                bool scheduled = false;
+                                {
+                                    auto modelLock = impl_->model->read_lock();
+                                    auto const& connections = impl_->model->connection_resources;
+                                    if (auto const found = nmos::find_resource(connections, us(impl_->ids.sender)); found != connections.end())
+                                    {
+                                        auto const& mode = found->data.at(U("staged")).at(U("activation")).at(U("mode"));
+                                        scheduled = mode.is_string() && su(mode.as_string()).rfind("activate_scheduled", 0) == 0;
+                                    }
+                                }
+                                if (!scheduled)
+                                {
+                                    std::lock_guard lock{impl_->clientMu};
+                                    impl_->client = su(request.remote_address());
+                                }
                             }
                             return pplx::task_from_result(true);
                         };
