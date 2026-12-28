@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(mxl-scopes VERSION 1.4.0 LANGUAGES CXX)
+project(mxl-scopes VERSION 1.5.0 LANGUAGES CXX)
 # /api/v1/info, the metrics and the image report SCOPES_VERSION (src/version.hpp): it must be
 # the project version, or the build stops here (the Container workflow checks a v* tag the same).
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/src/version.hpp" SCOPES_VERSION_LINE REGEX "^#define SCOPES_VERSION ")

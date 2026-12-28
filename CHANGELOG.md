@@ -1,38 +1,48 @@
 # Changelog
 
-## [Unreleased]
+## 1.5.0 (2026-12-28)
 
-### Fixed
-
-- **An input stayed on NO SIGNAL for ever** after its flow was replaced by one with a lower grain rate (for example 50p to 25p): the scope waited for a grain number that only the old flow would have reached.
-- **The same when the flow went on in another directory with the same domain id** (a mirror and its origin, when a source moves to or from the host) while the files of the killed writer stayed: after 1 s without a grain the scope now looks once a second for another copy of the flow and takes it when its newest grain is younger than 500 ms (log `input_other_domain`). When several directories have the domain id, the one that has the flow is used, then the original before a mirror.
-- The last picture of a flow whose writer is long gone no longer shows as a running input for `SCOPES_HOLD_MS` after a route or a restart.
-- A source that appears after a long time is shown within 3 s (the longest pause between two tries is 2 s, was 5 s).
-- **A stopping scope removed the output domain of its replacement.** With `MXL_CLEANUP_ON_EXIT=true` and two scopes with the same ids for a moment (the new one started before the old one had ended), the old one deleted the domain the new one was writing into. The domain now stays while another process writes a flow in it (log `domain_cleanup_skipped`).
-- **The output domain came back only when the output flow was open.** When it was removed in the moment the output format changed, or before the flow was made, the scope never created it again; and when only `domain_def.json` was removed, nobody noticed (new log `output_domain_lost`).
-- The output domain is removed at the end only when its `domain_def.json` has the id of this instance (whatever its label) and no other domain is below it. In a directory with another id no left-over flows are cleaned up.
-- Flow files that were copied by another tool (nobody writes them) were opened about 50 times a second, each time with a log line. They are now opened again every 2 s, and at once when they are replaced.
-- **A request with very deep JSON could end the process.** JSON with more than 64 nested levels is now refused (400).
-- Many idle connections to the web port could keep the probes from answering. The web port keeps at most 256 connections and closes the quietest one for a new one. The NMOS port has no such limit.
-- **A left-over directory of the output flow stopped the output for good.** When `<flow id>.mxl-flow` was there without its `data` file (two scopes with the same ids ending and starting in the same moment, or a killed process), the scope never became ready. It now removes that directory, only in a domain with its own id that nobody writes in (log `output_flow_leftover_removed`).
-- Two scopes with the same ids replaced each other's flow about once a second after someone had removed it. A scope whose flow file was replaced no longer deletes the new one.
-- A start with `WEB_PORT` or `NMOS_PORT` in use could crash instead of ending with 75.
-- The check at the start that `NMOS_PORT` is really ours waits up to 10 s (was about 3 s) on a busy host, and ends at once when another node answers there.
-- `input_grains_skipped_total` missed some grains when the writer of the input left out grains.
-- **NMOS after a change of the output format or rate**: the list of flows had an empty entry, the source kept the old rate, and the sender's constraints still named the old flow.
-- NMOS: `auto` in a PATCH on the sender gave an empty flow and a zero domain; it now gives the flow the scope writes.
-- NMOS: a receiver that was enabled without a sender id was active on IS-05 and not on IS-04.
-- `config.json` and `routes.json` are synced to disk before they replace the old file, so a power cut leaves the old or the new content. A failed write is logged (`state_write_failed`) and leaves no temporary file.
+A scope finds its input again in more cases, its output survives an overlap of two instances, and readiness no longer depends on the registry. No setting was renamed or removed.
 
 ### Changed
 
-- **`/readyz` no longer turns to 503 when the NMOS registry goes away.** It is 503 until the node was registered once, then the registry does not count any more. The answer has a new field `nmos_registered`; the metric `mxl_scopes_nmos_registry_up` shows the same.
+- **`/readyz` stays 200 when the NMOS registry is lost later.** It is 503 until the node was registered once, then the registry does not count any more. For an alert use the metric `mxl_scopes_nmos_registry_up`; `/readyz` also has the new field `nmos_registered`.
+- **`MXL_CLEANUP_ON_EXIT=true` removes only the scope's own output domain**: its `domain_def.json` must have the id of this instance, no other domain may be below it, and no other process may write a flow in it (log `domain_cleanup_skipped`). Before, a stopping scope removed the domain of its replacement. In a directory with another id no left-over flows are cleaned up.
+- The web port keeps at most 256 connections and closes the quietest one for a new one, so idle connections no longer keep the probes from answering. The NMOS port has no such limit.
+- Malformed requests with very deep JSON are refused (400).
+- The check at the start that `NMOS_PORT` is really ours waits up to 10 s on a busy host (was about 3 s), and ends at once when another node answers there.
+- A source that was away for a long time is shown within 3 s (the longest pause between two tries is 2 s, was 5 s).
+
+### Fixed
+
+Input:
+
+- **NO SIGNAL for ever** after the flow was replaced by one with a lower grain rate (for example 50p to 25p).
+- **NO SIGNAL for ever** when the flow went on in another directory with the same domain id (an original and its mirror) while the old files stayed. After 1 s without a grain the scope now looks for a copy that is running and takes it (log `input_other_domain`). When several directories have the domain id, the one with the flow is used, then the original before a mirror.
+- The last picture of a flow whose writer is long gone no longer shows as a running input after a route or a restart.
+- Flow files that nobody writes were opened about 50 times a second, each time with a log line. Now it is every 2 s, and at once when they are replaced.
+- `input_grains_skipped_total` missed some grains when the writer of the input left out grains.
+
+Output:
+
+- The output domain is made again when it was removed during a change of the output format or before the flow existed, and also when only `domain_def.json` was removed (log `output_domain_lost`).
+- A left-over directory of the output flow without its `data` file stopped the output for good. It is now removed, only in the scope's own domain and when nobody writes there (log `output_flow_leftover_removed`).
+- Two scopes with the same ids no longer delete each other's flow again and again.
+
+NMOS and start:
+
+- After a change of the output format or rate, the list of flows had an empty entry, the source kept the old rate, and the sender's constraints named the old flow.
+- `auto` in a PATCH on the sender now gives the flow the scope writes (it gave an empty flow and a zero domain).
+- A receiver that is enabled without a sender id is now active on IS-04 too, as on IS-05.
+- A start with `WEB_PORT` or `NMOS_PORT` in use could crash instead of ending with exit code 75.
+- `config.json` and `routes.json` are synced to disk before they replace the old file, so a power cut leaves the old or the new content. A failed write is logged (`state_write_failed`).
 
 ### Added
 
 - The start checks the kernel's TAI offset (37 s). When it is wrong, every grain index is off: log `timing_untrusted`, `timing_trusted` in `/readyz` and metric `mxl_scopes_timing_trusted` 0. The scope runs all the same.
 - Metric `mxl_scopes_input_grains_invalid_total`: grains the writer of the input marked as invalid (they are not analysed).
 - README: what an instance writes and needs (flows, shared memory, labels, state files, delay). New [docs/contract-conformance.md](docs/contract-conformance.md).
+- A version tag now creates the GitHub release with these notes, the image digest and the Kubernetes example.
 
 ## 1.4.0 (2026-12-02)
 
