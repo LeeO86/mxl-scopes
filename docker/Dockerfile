@@ -17,6 +17,7 @@ RUN npm run build
 FROM ubuntu:24.04 AS build
 ARG MXL_REF=218ddaa0a08c12ffe75fc475ae65aa3d9eef16d7
 ARG NMOS_CPP_REF=fe303849527394b03bdedc8f161f377fe458bb62
+ARG MEDIAMTX_VERSION
 
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         build-essential cmake ninja-build git pkg-config curl zip unzip tar ca-certificates python3 \
@@ -56,11 +57,13 @@ RUN git init /opt/nmos-cpp \
 
 COPY . /src
 COPY --from=webui /web/dist /src/web/dist
+COPY --from=webui /web/node_modules/vue/LICENSE /tmp/vue-LICENSE
 RUN cmake -S /src -B /src/build -G Ninja -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_PREFIX_PATH="/opt/mxl;/tmp/mxl/build/vcpkg_installed/x64-linux" \
         -DSCOPES_WITH_NMOS=ON -DNMOS_CPP_DIR=/opt/nmos-cpp/Development \
     && cmake --build /src/build -j"$(nproc)" \
     && /src/build/unit-tests
+RUN MXL_REF="${MXL_REF}" NMOS_CPP_REF="${NMOS_CPP_REF}" MEDIAMTX_VERSION="${MEDIAMTX_VERSION}" /src/docker/third-party.sh /third-party
 
 FROM ubuntu:24.04 AS runtime
 ARG MXL_REF=218ddaa0a08c12ffe75fc475ae65aa3d9eef16d7
@@ -79,9 +82,11 @@ COPY --from=build /src/build/mxl-scopes-bench /usr/local/bin/mxl-scopes-bench
 COPY --from=build /src/build/mxl-scopes-writer /usr/local/bin/mxl-scopes-writer
 COPY --from=build /src/build/mxl-scopes-sample /usr/local/bin/mxl-scopes-sample
 COPY tests/integration/registry_stub.py /usr/local/share/mxl-scopes/registry_stub.py
+COPY --from=build /third-party/ /usr/share/doc/mxl-scopes/
 COPY LICENSE NOTICE /usr/share/doc/mxl-scopes/
 LABEL io.dmf.mxl.revision="${MXL_REF}"
 RUN ldconfig \
+    && dpkg-query -W -f '${Package} ${Version}\n' > /usr/share/doc/mxl-scopes/ubuntu-packages.txt \
     && if ! getent passwd 1000 >/dev/null; then \
          useradd --uid 1000 --no-create-home --shell /usr/sbin/nologin mxl; \
        fi \
