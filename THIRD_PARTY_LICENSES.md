@@ -1,6 +1,6 @@
 # Third-party software in the image
 
-Made by `docker/third-party.sh` during the image build. mxl-scopes itself is MIT (`LICENSE`); `NOTICE` names the code taken from sibling projects, some of it Apache-2.0. In the image this file and the licence texts are in `/usr/share/doc/mxl-scopes/`; a text is named there relative to that directory.
+Made by `docker/third-party.sh` during the image build. The source code of mxl-scopes is MIT (`LICENSE`). The container image is not only MIT: it ships FFmpeg as Ubuntu builds it (with x264), under the GPL, version 2 or later, and `mxl-scopes` in it is linked with that FFmpeg and with Apache-2.0 code. The binary in the image is therefore distributed under the GPL, version 3, as a whole. `NOTICE` names the code taken from sibling projects, some of it Apache-2.0. In the image this file and the licence texts are in `/usr/share/doc/mxl-scopes/`; a text is named there relative to that directory.
 
 | Name | Version | Licence | Source | Use | Text |
 | --- | --- | --- | --- | --- | --- |

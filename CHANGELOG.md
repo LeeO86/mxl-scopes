@@ -4,11 +4,12 @@
 
 Changes to know before the update:
 
-- **The sender can now really be switched off by NMOS.** IS-05 `master_enable: false` stops writing the output flow and removes it from the disk; `true` writes it again with the same flow id. Before, the sender said "off" and went on. The state survives a restart (`senders.json` in the state directory; older versions ignore the file). The input, the preview and the snapshot go on, and `/readyz` stays 200. A controller that sets `master_enable: false` on the scope now takes it off air.
+- **The sender can now really be switched off by NMOS.** IS-05 `master_enable: false` stops writing the output flow and removes it from the disk; `true` writes it again with the same flow id. Before, the sender said "off" and went on. The state survives a restart (`senders.json` in the state directory; older versions ignore the file). After a downgrade the scope is on air again; a later update reads the old `senders.json` and switches the sender off again, so delete the file if you do not want that. The input, the preview and the snapshot go on, and `/readyz` stays 200. A controller that sets `master_enable: false` on the scope now takes it off air.
 - **An output directory of another domain ends the start with exit code 78.** This is when `MXL_OUTPUT_DOMAIN_ID` is set and the `domain_def.json` in `MXL_OUTPUT_DOMAIN_DIR` has another id. Nothing is written there. Before, it was only logged. Without `MXL_OUTPUT_DOMAIN_ID` nothing changes.
-- **`STATE_DIR` now works**, as a second name of `SCOPES_STATE_DIR` in the environment. It was ignored before, so check whether it is set. Both names with different values end the start with 78.
+- **`STATE_DIR` now works**, as a second name of `SCOPES_STATE_DIR` in the environment. It was ignored before, so check whether it is set. Both names with different values end the start with 78. An empty value of either name means not set (an empty `SCOPES_STATE_DIR` ended with 78 before).
 - **`/livez` answers 503 when a media thread has not moved for 10 s** (was 5 s), with its name in the body and in the log (`media_thread_stalled`). It is 200 during the start.
-- **No more image tags `X.Y` and `X`.** Use the full version. The old ones stay on 1.5.0 and older.
+- **The licence label of the image is `MIT AND Apache-2.0 AND GPL-2.0-or-later`; it was `MIT`.** The image ships FFmpeg as Ubuntu builds it, under the GPL, and the scope in it is linked with it. This was so in earlier images too; only the label was wrong. The source code stays MIT. See "Licence" in the README.
+- **No more image tags `X.Y` and `X`.** Use the full version. The old ones stay on 1.5.0 and older. The tag `git-<commit>` is made for `main` only.
 
 Added:
 
@@ -18,6 +19,8 @@ Added:
 
 Fixed:
 
+- Domain ids with capital letters are the same id: an input domain with capital letters in its `domain_def.json` is now found.
+- The release job stops when the registry does not clearly say that the version is new.
 - The line of measurements in the widget says "no connection" while the scope cannot be reached. Before, it kept the last values.
 
 ## 1.5.0 (2026-12-28)

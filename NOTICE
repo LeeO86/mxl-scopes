@@ -1,4 +1,6 @@
-mxl-scopes is MIT licensed (LICENSE). It includes or links:
+The source code of mxl-scopes is MIT licensed (LICENSE). The binary in the container image is linked with Ubuntu's
+FFmpeg (GPL-2.0-or-later) and Apache-2.0 code and is distributed under the GPL, version 3, as a whole.
+mxl-scopes includes or links:
 
 - picojson (third_party/picojson), BSD 2-Clause, Copyright 2009-2010 Cybozu Labs, Inc., 2011-2014 Kazuho Oku.
 - doctest (third_party/doctest), MIT, Copyright 2016-2023 Viktor Kirilov.

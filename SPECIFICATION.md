@@ -371,7 +371,7 @@ The cost is one NMOS node and one web endpoint per scope. If productions need ma
 - `NMOS_TAGS` on the node and the device. The flow carries `description` = the mode title (for example `Luma waveform`), updated when the mode changes (same flow id).
 - The output flow and sender carry the tag `urn:x-mxl:tag:scope-mode/v1.0` = `[<mode>]` (any mode of §5.1 that is built, `vectorscope` included) (`TODO_` confirm the tag namespace with the platform).
 - UUIDv5 ids from `NMOS_SEED` (RFC 4122 URL namespace) with the names `mxl-scopes/<seed>/node`, `/device`, `/domain`, `/in/video`, `/out/video/source`, `/out/video/sender`, `/out/video/flow/<format-token>`; the token is `<width>x<height>p<rate>`, with `a` appended for a v210a output, so format, rate and key each give their own flow id.
-- Senders report `mxl_domain_id` and the current `mxl_flow_id`. IS-05 `master_enable: false` on the sender stops the writer and removes the flow from the disk; `true` writes it again with the same id, the first grain within 1 s. Only an activation switches it. The state is kept in `<SCOPES_STATE_DIR>/senders.json` and restored at start (not with `NMOS_ENABLE=false`). While it is off, the source, flow and sender resources stay, the picture is still drawn for the preview and the snapshot, no output frames are counted, and the scope is ready. Log `sender_enabled` / `sender_disabled` with the address of the client.
+- Senders report `mxl_domain_id` and the current `mxl_flow_id`. IS-05 `master_enable: false` on the sender stops the writer and removes the flow from the disk; `true` writes it again with the same id, the first grain within 1 s. Only an activation switches it. The state is kept in `<SCOPES_STATE_DIR>/senders.json` and restored at start (not with `NMOS_ENABLE=false`). While it is off, the source, flow and sender resources stay, the picture is still drawn for the preview and the snapshot, no output frames are counted, and the scope is ready. Log `sender_enabled` / `sender_disabled` with the address of the client (the last one that sent a PATCH to the sender; for a scheduled activation the one that scheduled it). Without `MXL_OUTPUT_DOMAIN_ID`, in a directory with another id, a flow left by a killed process stays on the disk while the sender is off: nothing is cleaned up in a domain that is not ours.
 - No audio flows. No output receivers.
 
 ---
@@ -413,7 +413,7 @@ Precedence: environment > `SCOPES_CONFIG_FILE` (flat JSON, keys are the variable
 | `SCOPES_PREVIEW_MODE` | `webrtc` | restart | `webrtc` or `off` |
 | `SCOPES_PREVIEW_FPS` | 25 | live | 1–30, capped at the update rate |
 | `SCOPES_PREVIEW_HEIGHT` | 540 | restart | 270–1080, even |
-| `SCOPES_STATE_DIR` | `/config` | restart | `config.json`, `routes.json`, `senders.json`, `mediamtx.yml`. Second name in the environment: `STATE_DIR` (both with different values: 78) |
+| `SCOPES_STATE_DIR` | `/config` | restart | `config.json`, `routes.json`, `senders.json`, `mediamtx.yml`. Second name in the environment: `STATE_DIR` (empty: not set; both with different values: 78) |
 | `SCOPES_CONFIG_FILE` | empty | restart | flat JSON; empty uses `<SCOPES_STATE_DIR>/config.json` |
 
 ### 8.2 Platform settings (same names and meaning as the siblings)
@@ -423,7 +423,7 @@ Precedence: environment > `SCOPES_CONFIG_FILE` (flat JSON, keys are the variable
 | `HOST_ID` | hostname | restart |
 | `MXL_DOMAIN_SCAN_PATH` | `/Volumes/mxl` | restart |
 | `MXL_OUTPUT_DOMAIN_DIR` | `/Volumes/mxl/scopes-<seed-short>` | restart |
-| `MXL_OUTPUT_DOMAIN_ID` | UUIDv5 of the seed | restart; when set, a directory with another id exits 78 |
+| `MXL_OUTPUT_DOMAIN_ID` | UUIDv5 of the seed | restart; when set, a directory with another id exits 78 (capital letters do not matter) |
 | `MXL_HISTORY_DURATION_NS` | 200000000 | restart (new domain only) |
 | `MXL_CLEANUP_ON_EXIT` | `false` | restart |
 | `NMOS_ENABLE` | `true` | restart |
