@@ -13,6 +13,7 @@
 #include <chrono>
 #include <string>
 #include <thread>
+#include <vector>
 
 using namespace scopes;
 
@@ -129,5 +130,22 @@ TEST_CASE("a client that half-closes after its request gets the answer")
     }
     ::close(fd);
     CHECK(received > 256 * 1024);
+    server.stop();
+}
+
+TEST_CASE("many idle connections do not keep the probes from answering")
+{
+    HttpServer server;
+    server.start(0, [](HttpRequest const&) { return HttpResponse{}; });
+    std::vector<int> idle;
+    for (int i = 0; i < 600; ++i)
+    {
+        idle.push_back(connectTo(server.port()));
+    }
+    CHECK(exchange(server.port(), "GET /livez HTTP/1.1\r\nHost: x\r\n\r\n", 2000).rfind("HTTP/1.1 200", 0) == 0);
+    for (int const fd : idle)
+    {
+        ::close(fd);
+    }
     server.stop();
 }
