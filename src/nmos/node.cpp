@@ -600,12 +600,17 @@ void NmosNode::start()
     // The listeners may open even where another process holds the port (address reuse): only
     // our own Node API answering with our node id proves the port is ours (G6: else exit 75).
     auto const self = "http://127.0.0.1:" + std::to_string(impl_->config.nmosPort) + "/x-nmos/node/v1.3/self";
-    for (int attempt = 0; attempt < 30; ++attempt)
+    auto const deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (std::chrono::steady_clock::now() < deadline)
     {
         auto const answer = httpGet(self, 500);
         if (answer.status == 200 && answer.body.find(impl_->ids.node) != std::string::npos)
         {
             return;
+        }
+        if (answer.status == 200)
+        {
+            break; // another node
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }

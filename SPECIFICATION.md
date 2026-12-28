@@ -555,6 +555,8 @@ Startup: validate config (else 78) → state directory → SIMD level → own pr
 | Input flow missing | `waiting`, retry with backoff (250 ms to 2 s); the output shows the graticule and `WAITING` |
 | Input stops | `holding` 3 grain times after the newest grain arrived; the last scope frame holds for `SCOPES_HOLD_MS` after it, then `NO SIGNAL` (both from the arrival, not the grain's origin: a flow with a latency near 3 frames flipped between `running` and `holding` with every grain before 1.4) |
 | Output domain or flow removed | the writer checks `domain_def.json` and the device and inode of the flow's data file once a second, also while it has no flow; what is gone or another one it writes again (same domain id, same flow id), logs `output_domain_lost`, `output_flow_lost` and `output_flow_restored`, counts `output_flow_restored_total` |
+| The own flow file was replaced (a second scope with the same ids made the flow again) | the new file is used; the release of the old writer does not delete it (MXL deletes by path: a shared lock on the old file prevents it) |
+| The own output flow's directory has no `data` file (left by a killed process) | removed before the flow is made, only in a domain with the own id that nobody writes in; log `output_flow_leftover_removed` |
 | Writer restarts the input flow | re-open (as mxl-multiviewer §5.3), whatever the rate or raster of the new one; `input_resyncs_total` |
 | No new grain for 1 s, and another directory with the same domain id has the flow with a grain younger than 500 ms | that one is opened (a killed writer leaves its files; two dead copies are not swapped); looked for once a second; log `input_other_domain`. The first grain of a newly opened flow counts only when it is younger than 1 s |
 | MXL calls the flow invalid and its data file is still the same one (copied files) | opened again every 2 s, at once when the file is another one; a live copy with the same domain id is looked for |
@@ -566,7 +568,7 @@ Startup: validate config (else 78) → state directory → SIMD level → own pr
 | MediaMTX or publish fails | preview `error`, reconnect every 2 s; own child restarts with backoff; not part of readiness |
 | NVENC unavailable | x264, logged once |
 | JSON with more than 64 nested levels | 400, never parsed |
-| More than 256 open HTTP connections | the one that is quiet for longest is closed, a WebSocket last |
+| More than 256 open connections on the web port | the one that is quiet for longest is closed, a WebSocket last |
 | Requested SIMD level missing | next level below, warning |
 | Registry down | keeps running; `/readyz` stays 200 once the node was registered, `nmos_registered` false |
 | Kernel TAI offset not 37 s | keeps running; log `timing_untrusted`, `timing_trusted` 0 (every grain index is off) |
