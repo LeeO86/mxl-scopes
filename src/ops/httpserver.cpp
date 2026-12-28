@@ -38,7 +38,7 @@ constexpr std::size_t kMaxWebSocketQueue = 1024u * 1024u;
 // after this long. Open WebSockets have no idle limit; their queue bound drops slow ones.
 constexpr auto kIdleTimeout = std::chrono::seconds(30);
 // More open connections than this: the one that is quiet for longest goes, a WebSocket last. Below the usual
-// limit of 1024 open files, so idle clients never keep the probes out.
+// limit of 1024 open files, so idle clients of the web port do not keep the probes out.
 constexpr int kMaxConnections = 256;
 
 std::string lower(std::string text)

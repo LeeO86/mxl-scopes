@@ -1137,15 +1137,44 @@ struct MediaIo::Impl
         };
         std::string flowFile;
         std::pair<std::uint64_t, std::uint64_t> flowIdentity{0, 0};
+        int flowFd = -1; // our data file, only to lock it in release()
+        // MXL deletes the flow by its path when nobody else locks our own data file. When that path
+        // no longer has our file, a flow there belongs to another writer (a second scope with the
+        // same ids): a lock of our own keeps MXL from deleting it.
+        auto const release = [&] {
+            if (flowFd >= 0 && fileIdentity(flowFile) != flowIdentity)
+            {
+                ::flock(flowFd, LOCK_SH | LOCK_NB);
+            }
+            mxlReleaseFlowWriter(instance, writer);
+            writer = nullptr;
+            if (flowFd >= 0)
+            {
+                ::close(flowFd);
+                flowFd = -1;
+            }
+        };
         auto nextFlowCheck = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+        // An own flow directory without a data file (left by a killed process, or by a
+        // removal that met the start of this one) keeps MXL from making the flow: it goes. Only in a domain with our id
+        // that nobody writes in; MXL renames a new flow into place complete.
+        auto const removeHalfFlow = [&](std::filesystem::path const& flowDir) {
+            std::error_code ec;
+            if (!std::filesystem::exists(flowDir, ec) || std::filesystem::exists(flowDir / "data", ec) || ec ||
+                readDomainId(config.outputDomainDir).value_or("") != config.outputDomainId || hasActiveWriter(config.outputDomainDir))
+            {
+                return;
+            }
+            std::filesystem::remove_all(flowDir, ec);
+            logWarn("output_flow_leftover_removed", {{"path", flowDir.string()}, {"error", ec ? ec.message() : ""}});
+        };
         auto open = [&] {
             view.width = output.width;
             view.height = output.height;
             view.key = output.key;
             if (writer != nullptr)
             {
-                mxlReleaseFlowWriter(instance, writer);
-                writer = nullptr;
+                release();
             }
             // The flow token (§7.1): format, rate and key; a v210a output is another flow.
             auto const token = std::to_string(output.width) + "x" + std::to_string(output.height) + "p" + rateToken(rate) + (output.key ? "a" : "");
@@ -1153,6 +1182,8 @@ struct MediaIo::Impl
             announcedMode = state.settings()->mode;
             auto const description = modeTitle(announcedMode);
             auto const def = videoFlowDefinition(flowId, description, announcedMode, output.width, output.height, rate, output.key);
+            auto const flowDir = std::filesystem::path(config.outputDomainDir) / (flowId + ".mxl-flow");
+            removeHalfFlow(flowDir);
             mxlFlowConfigInfo flowConfig{};
             if (mxlCreateFlowWriter(instance, def.c_str(), "{\"maxCommitBatchSizeHint\":1}", &writer, &flowConfig, nullptr) != MXL_STATUS_OK)
             {
@@ -1160,7 +1191,8 @@ struct MediaIo::Impl
                 logError("output_flow_failed", {{"flow", flowId}});
             }
             grainCount = writer != nullptr ? flowConfig.discrete.grainCount : 0;
-            flowFile = (std::filesystem::path(config.outputDomainDir) / (flowId + ".mxl-flow") / "data").string();
+            flowFile = (flowDir / "data").string();
+            flowFd = writer != nullptr ? ::open(flowFile.c_str(), O_RDONLY | O_CLOEXEC) : -1;
             flowIdentity = writer != nullptr ? fileIdentity(flowFile) : std::pair<std::uint64_t, std::uint64_t>{0, 0};
             // A new flow: nothing is known about the contents of its slots.
             slots.assign(grainCount, SlotRecord{});
@@ -1198,12 +1230,11 @@ struct MediaIo::Impl
                     logWarn("output_domain_lost", {{"domain", config.outputDomainDir}});
                     restoreDomain();
                 }
-                if (auto const now = fileIdentity(flowFile); now != flowIdentity)
+                if (auto const now = fileIdentity(flowFile); now.second == 0 || now != flowIdentity)
                 {
                     logWarn("output_flow_lost", {{"flow", view.flowId}, {"domain", config.outputDomainDir}, {"domain_removed", domainGone ? "true" : "false"}});
                     metrics.inc("output_flow_restored_total", {});
-                    mxlReleaseFlowWriter(instance, writer);
-                    writer = nullptr;
+                    release();
                     mxlDestroyInstance(instance);
                     instance = restoreDomain() ? mxlCreateInstance(config.outputDomainDir.c_str(), nullptr) : nullptr;
                     if (instance == nullptr)
@@ -1429,7 +1460,7 @@ struct MediaIo::Impl
         }
         if (writer != nullptr)
         {
-            mxlReleaseFlowWriter(instance, writer);
+            release();
         }
         if (instance != nullptr)
         {

@@ -8,11 +8,15 @@ changes: within 3 s it is there again with the same id and grains are read from 
 with the same seed (a replacement that starts before the old one has ended) keeps the domain when the
 first one stops with MXL_CLEANUP_ON_EXIT=true; the last one removes it.
 A directory with another id, or with another domain below it, is never cleaned up.
+Two scopes with the same ids that both run on do not delete each other's flow after a removal.
+A directory of the own flow without a data file, left by a killed process, does not stop the output.
+A start with WEB_PORT or NMOS_PORT in use ends with 75.
 """
 
 import json
 import os
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -47,13 +51,16 @@ def wait_for(check, seconds):
     return None
 
 
-def start(port):
+def start(port, ready=True, **more):
     os.makedirs(f"{work}/config-{port}", exist_ok=True)
     env = dict(os.environ, MXL_DOMAIN_SCAN_PATH=root, MXL_OUTPUT_DOMAIN_DIR=domain, SCOPES_STATE_DIR=f"{work}/config-{port}", SCOPES_OUTPUT_RATE="50",
                SCOPES_PREVIEW_MODE="off", NMOS_ENABLE="false", NMOS_SEED="domain-test", WEB_PORT=str(port), MXL_CLEANUP_ON_EXIT="true")
+    env.update(more)
     log = open(f"{work}/scopes-{port}.log", "w")
     process = subprocess.Popen([BIN], env=env, stdout=log, stderr=log)
-    if wait_for(lambda: http(port, "/readyz"), 10) is None:
+    if ready and wait_for(lambda: http(port, "/readyz"), 10) is None:
+        process.kill()
+        process.wait()
         raise AssertionError("mxl-scopes is not ready")
     return process
 
@@ -160,12 +167,78 @@ def replacement(port):
         raise AssertionError("the last scope did not remove the domain")
 
 
+def two_live(port):
+    """Two scopes with the same ids run on; the flow is removed: it comes back once and stays."""
+    second = start(port + 1)
+    try:
+        flow_id = flow(port)
+        data = f"{domain}/{flow_id}.mxl-flow/data"
+        os.rename(os.path.dirname(data), f"{work}/gone-{time.time_ns()}")
+        time.sleep(4)
+        inode = os.stat(data).st_ino
+        for _ in range(40):
+            if not os.path.exists(data) or os.stat(data).st_ino != inode:
+                raise AssertionError("the scopes replace each other's flow")
+            time.sleep(0.1)
+        restored = [http(p, "/metrics").count("mxl_scopes_output_flow_restored_total 1\n") for p in (port, port + 1)]
+        if restored != [1, 1] or not written(flow_id):
+            raise AssertionError(f"restored once: {restored}")
+        print("two_live: ok, the flow came back once")
+    finally:
+        second.send_signal(signal.SIGTERM)
+        second.wait(15)
+
+
+def half_flow(port):
+    """The directory of the own flow is there without a data file before the start."""
+    half = f"{domain}/{flow(port)}.mxl-flow"
+    own = open(domain + "/domain_def.json", encoding="utf-8").read()
+    other = '{"id":"22222222-2222-4222-8222-222222222222","label":"other"}'
+    for name, definition, files in (("no domain_def.json", None, ()), ("own id", own, ("flow_def.json",)), ("another id", other, ("flow_def.json",))):
+        scopes[port].send_signal(signal.SIGTERM)
+        scopes[port].wait(15)
+        os.makedirs(half)
+        for file in files:
+            open(f"{half}/{file}", "w", encoding="utf-8").close()
+        if definition:
+            with open(domain + "/domain_def.json", "w", encoding="utf-8") as out:
+                out.write(definition)
+        try:
+            scopes[port] = start(port, ready=definition != other)
+        except AssertionError as problem:
+            raise AssertionError(f"{name}: {problem}") from None
+        if definition == other:
+            time.sleep(3)
+            if os.listdir(half) != ["flow_def.json"]:
+                raise AssertionError("changed a flow in a domain with another id")
+            scopes[port].send_signal(signal.SIGTERM)
+            scopes[port].wait(15)
+            away()
+        elif not written(flow(port)):
+            raise AssertionError(f"{name}: no grains")
+    print("half_flow: ok")
+
+
+def port_in_use(port):
+    """Ends with 75, not with a crash: the media threads use the NMOS node."""
+    scopes[port].send_signal(signal.SIGTERM)
+    scopes[port].wait(15)
+    nmos = {"NMOS_ENABLE": "true", "NMOS_REGISTRY_ADDRESS": "127.0.0.1", "NMOS_REGISTRY_PORT": str(port + 101), "NMOS_PORT": str(port + 100)}
+    # Without NMOS the start fails before the output flow is open; freed memory is filled, so its use shows.
+    for name, used, more in (("WEB_PORT", port, {}), ("NMOS_PORT", port + 100, nmos), ("WEB_PORT with NMOS", port, {**nmos, "NMOS_PORT": str(port + 102)})):
+        with socket.create_server(("0.0.0.0", used)):
+            code = start(port, ready=False, MALLOC_PERTURB_="165", **more).wait(30)
+            if code != 75:
+                raise AssertionError(f"{name} in use: ended with {code}")
+    print("port_in_use: ok, 75")
+
+
 scopes = {}
 
 
 def main():
     failed = []
-    for number, case in enumerate([removed, file_removed, removed_at_format_change, foreign, replacement]):
+    for number, case in enumerate([removed, file_removed, removed_at_format_change, foreign, replacement, two_live, half_flow, port_in_use]):
         if ONLY and case.__name__ not in ONLY:
             continue
         port = WEB + 2 * number
@@ -178,9 +251,11 @@ def main():
             with open(f"{work}/scopes-{port}.log") as text:
                 print("".join(text.readlines()[-8:]), file=sys.stderr)
         finally:
-            if scopes[port].poll() is None:
+            if port in scopes and scopes[port].poll() is None:
                 scopes[port].send_signal(signal.SIGTERM)
                 scopes[port].wait(15)
+            if os.path.exists(domain):
+                away()
         sys.stdout.flush()
     print("test files left in " + work)
     if failed:
