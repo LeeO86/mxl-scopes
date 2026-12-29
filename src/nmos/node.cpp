@@ -366,6 +366,17 @@ void NmosNode::start()
                             return;
                         }
                         auto& leg = params.at(0);
+                        // A sender has one domain and one flow: null means these, like "auto" (BCP-007-03).
+                        if (connection.type == nmos::types::sender)
+                        {
+                            for (auto const* key : {U("mxl_domain_id"), U("mxl_flow_id")})
+                            {
+                                if (leg.at(key).is_null())
+                                {
+                                    leg[key] = web::json::value::string(U("auto"));
+                                }
+                            }
+                        }
                         // The sender's only choice is the one its constraints name: the flow it writes.
                         auto const only = [&](utility::string_t const& key, web::json::value fallback) {
                             auto const& constraint = connection.data.at(U("constraints")).at(0).at(key);

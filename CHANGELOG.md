@@ -22,6 +22,7 @@ Fixed:
 - Domain ids with capital letters are the same id: an input domain with capital letters in its `domain_def.json` is now found.
 - The release job stops when the registry does not clearly say that the version is new.
 - The line of measurements in the widget says "no connection" while the scope cannot be reached. Before, it kept the last values.
+- An IS-05 PATCH with `null` for `mxl_domain_id` or `mxl_flow_id` on a sender now means its own domain and flow, like `auto` (BCP-007-03). Before, `/active` showed `null`.
 
 ## 1.5.0 (2026-12-28)
 
