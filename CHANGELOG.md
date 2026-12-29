@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## 1.6.0 (2026-12-29)
+
 Changes to know before the update:
 
 - **The sender can now really be switched off by NMOS.** IS-05 `master_enable: false` stops writing the output flow and removes it from the disk; `true` writes it again with the same flow id. Before, the sender said "off" and went on. The state survives a restart (`senders.json` in the state directory; older versions ignore the file). After a downgrade the scope is on air again; a later update reads the old `senders.json` and switches the sender off again, so delete the file if you do not want that. The input, the preview and the snapshot go on, and `/readyz` stays 200. A controller that sets `master_enable: false` on the scope now takes it off air.
