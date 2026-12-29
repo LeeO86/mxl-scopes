@@ -56,7 +56,7 @@ function disable() {
       </dl>
     </div>
     <div class="panel">
-      <h3>Output flow</h3>
+      <h3>Output flow <Pill v-if="out && !out.enabled" text="off by NMOS" kind="warn" /></h3>
       <dl v-if="out" class="kv">
         <dt>Flow</dt>
         <dd>{{ out.flow_id || "–" }}</dd>

@@ -50,6 +50,11 @@ struct NmosNode::Impl
 {
     Config config;
     RouteFn route;
+    SenderFn onSender;
+    std::atomic<bool> senderEnabled;
+    // Who sent the last PATCH or bulk POST that can reach the sender (for the log).
+    std::mutex clientMu;
+    std::string client;
     NmosIds ids;
     std::atomic<bool> running{false};
     std::mutex readyMu;
@@ -74,16 +79,18 @@ struct NmosNode::Impl
     nmos::node_model* model = nullptr;
 #endif
 
-    Impl(Config cfg, RouteFn routeIn)
+    Impl(Config cfg, RouteFn routeIn, SenderFn senderIn, bool senderEnabledIn)
         : config(std::move(cfg))
         , route(std::move(routeIn))
+        , onSender(std::move(senderIn))
+        , senderEnabled(senderEnabledIn)
         , ids(makeNmosIds(config.nmosSeed))
     {
     }
 };
 
-NmosNode::NmosNode(Config config, RouteFn route)
-    : impl_(std::make_unique<Impl>(std::move(config), std::move(route)))
+NmosNode::NmosNode(Config config, RouteFn route, SenderFn sender, bool senderEnabled)
+    : impl_(std::make_unique<Impl>(std::move(config), std::move(route), std::move(sender), senderEnabled))
 {
 }
 
@@ -203,7 +210,8 @@ void tagList(nmos::resource& resource, std::map<std::string, std::vector<std::st
 
 // The output source, flow, sender and the sender's IS-05 parameters for a new output flow.
 // A new flow id (format or rate change, §7) replaces the old flow; the source and the sender stay.
-void applyFlow(nmos::node_model& model, NmosIds const& ids, OutputFlow const& flow, std::string const& domainId, std::string& currentFlow)
+// `enabled` is the sender's master_enable at the start; later only IS-05 changes it.
+void applyFlow(nmos::node_model& model, NmosIds const& ids, OutputFlow const& flow, std::string const& domainId, bool enabled, std::string& currentFlow)
 {
     using web::json::value;
     auto lock = model.write_lock();
@@ -251,14 +259,14 @@ void applyFlow(nmos::node_model& model, NmosIds const& ids, OutputFlow const& fl
     {
         auto sender = nmos::make_sender(us(ids.sender), us(flow.flowId), nmos::transports::mxl, us(ids.device), {}, {}, model.settings);
         sender.data[U("label")] = value::string(U("Scopes Out Video"));
-        sender.data[U("subscription")][U("active")] = value::boolean(true);
+        sender.data[U("subscription")][U("active")] = value::boolean(enabled);
         tagGroup(sender, "Scopes Out", "Video");
         tagMode(sender, flow.mode);
         nmos::insert_resource(model.node_resources, std::move(sender));
         auto connection = nmos::make_connection_mxl_sender(us(ids.sender), domain, us(flow.flowId));
         for (auto const* key : {U("active"), U("staged")})
         {
-            connection.data[key][U("master_enable")] = value::boolean(true);
+            connection.data[key][U("master_enable")] = value::boolean(enabled);
             connection.data[key][U("transport_params")][0][U("mxl_domain_id")] = value::string(domain);
             connection.data[key][U("transport_params")][0][U("mxl_flow_id")] = value::string(us(flow.flowId));
         }
@@ -358,6 +366,17 @@ void NmosNode::start()
                             return;
                         }
                         auto& leg = params.at(0);
+                        // A sender has one domain and one flow: null means these, like "auto" (BCP-007-03).
+                        if (connection.type == nmos::types::sender)
+                        {
+                            for (auto const* key : {U("mxl_domain_id"), U("mxl_flow_id")})
+                            {
+                                if (leg.at(key).is_null())
+                                {
+                                    leg[key] = web::json::value::string(U("auto"));
+                                }
+                            }
+                        }
                         // The sender's only choice is the one its constraints name: the flow it writes.
                         auto const only = [&](utility::string_t const& key, web::json::value fallback) {
                             auto const& constraint = connection.data.at(U("constraints")).at(0).at(key);
@@ -368,7 +387,48 @@ void NmosNode::start()
                         nmos::details::resolve_auto(leg, U("mxl_flow_id"), [&] { return only(U("mxl_flow_id"), web::json::value::null()); });
                     })
                     .on_set_transportfile([](nmos::resource const&, nmos::resource const&, web::json::value& transportFile) { transportFile = web::json::value::null(); })
+                    // The one hook that sees the request of an activation: it allows everything, and notes the client.
+                    .on_validate_authorization([this](nmos::experimental::scope const&) -> web::http::experimental::listener::route_handler {
+                        return [this](web::http::http_request request, web::http::http_response, utility::string_t const&,
+                                   web::http::experimental::listener::route_parameters const&) {
+                            auto const path = su(request.request_uri().path());
+                            if ((request.method() == web::http::methods::PATCH && path.find(impl_->ids.sender) != std::string::npos) ||
+                                (request.method() == web::http::methods::POST && path.find("/bulk/senders") != std::string::npos))
+                            {
+                                // A scheduled activation waits: it keeps the client that made it (others are refused
+                                // until it is cancelled).
+                                bool scheduled = false;
+                                {
+                                    auto modelLock = impl_->model->read_lock();
+                                    auto const& connections = impl_->model->connection_resources;
+                                    if (auto const found = nmos::find_resource(connections, us(impl_->ids.sender)); found != connections.end())
+                                    {
+                                        auto const& mode = found->data.at(U("staged")).at(U("activation")).at(U("mode"));
+                                        scheduled = mode.is_string() && su(mode.as_string()).rfind("activate_scheduled", 0) == 0;
+                                    }
+                                }
+                                if (!scheduled)
+                                {
+                                    std::lock_guard lock{impl_->clientMu};
+                                    impl_->client = su(request.remote_address());
+                                }
+                            }
+                            return pplx::task_from_result(true);
+                        };
+                    })
                     .on_connection_activated([this](nmos::resource const&, nmos::resource const& connection) {
+                        if (su(connection.id) == impl_->ids.sender)
+                        {
+                            // nmos-cpp has set /active and the IS-04 subscription already.
+                            bool const enable = connection.data.at(U("active")).at(U("master_enable")).as_bool();
+                            if (enable != impl_->senderEnabled)
+                            {
+                                impl_->senderEnabled = enable;
+                                std::lock_guard lock{impl_->clientMu};
+                                impl_->onSender(enable, impl_->client);
+                            }
+                            return;
+                        }
                         if (su(connection.id) != impl_->ids.receiver || !connection.data.has_field(U("active")))
                         {
                             return;
@@ -512,7 +572,7 @@ void NmosNode::start()
                 }
                 if (flow)
                 {
-                    applyFlow(nodeModel, impl_->ids, flow->first, flow->second, currentFlow);
+                    applyFlow(nodeModel, impl_->ids, flow->first, flow->second, impl_->senderEnabled, currentFlow);
                 }
                 if (!batch.empty())
                 {

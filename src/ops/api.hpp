@@ -39,7 +39,8 @@ public:
     [[nodiscard]] std::string eventsJson() const;
     [[nodiscard]] std::string scopeJson() const;
     [[nodiscard]] std::string statusJson() const;
-    [[nodiscard]] bool live() const;
+    // The media thread that has not moved for 10 s ("renderer", "writer"), or empty (/livez).
+    [[nodiscard]] std::string stalledThread() const;
     [[nodiscard]] bool ready(std::string* reason = nullptr) const;
 
 private:
@@ -61,6 +62,7 @@ private:
     Metrics& metrics_;
     BuildInfo build_;
     std::string indexPage_;
+    std::string stalledLogged_;
     std::function<void(DisplaySettings const&)> onSettings_;
     // The last encoded snapshot: PNG encoding of a 1080p picture takes about 100 ms.
     mutable std::mutex pngMu_;

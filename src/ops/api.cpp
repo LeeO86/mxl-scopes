@@ -21,7 +21,7 @@ namespace scopes
 {
 namespace
 {
-constexpr std::uint64_t kHeartbeatNs = 5'000'000'000ull;
+constexpr std::uint64_t kHeartbeatNs = 10'000'000'000ull;
 
 std::string quote(std::string const& text)
 {
@@ -116,12 +116,12 @@ void Api::setSettingsCallback(std::function<void(DisplaySettings const&)> callba
     onSettings_ = std::move(callback);
 }
 
-bool Api::live() const
+std::string Api::stalledThread() const
 {
     auto const now = taiNowNs();
-    auto const renderer = state_.rendererBeat();
-    auto const writer = state_.writerBeat();
-    return renderer != 0 && writer != 0 && now - std::min(now, renderer) < kHeartbeatNs && now - std::min(now, writer) < kHeartbeatNs;
+    // 0: not started yet.
+    auto const stalled = [&](std::uint64_t beat) { return beat != 0 && now - std::min(now, beat) >= kHeartbeatNs; };
+    return stalled(state_.rendererBeat()) ? "renderer" : stalled(state_.writerBeat()) ? "writer" : "";
 }
 
 bool Api::ready(std::string* reason) const
@@ -136,7 +136,7 @@ bool Api::ready(std::string* reason) const
         }
         return false;
     }
-    if (!state_.output().writing)
+    if (auto const output = state_.output(); !output.writing && output.enabled)
     {
         if (reason != nullptr)
         {
@@ -199,7 +199,7 @@ std::string Api::outputJson() const
     std::ostringstream out;
     out << "{\"flow_id\":" << (o.flowId.empty() ? "null" : quote(o.flowId)) << ",\"domain_id\":" << quote(o.domainId) << ",\"width\":" << o.width
         << ",\"height\":" << o.height << ",\"rate\":" << quote(rateText(o.rateNum, o.rateDen)) << ",\"media_type\":"
-        << quote(o.key ? "video/v210a" : "video/v210") << ",\"key\":" << boolean(o.key) << ",\"writing\":" << boolean(o.writing)
+        << quote(o.key ? "video/v210a" : "video/v210") << ",\"key\":" << boolean(o.key) << ",\"enabled\":" << boolean(o.enabled) << ",\"writing\":" << boolean(o.writing)
         << ",\"frames\":" << o.frames << ",\"late\":" << o.late << ",\"missed\":" << o.missed;
     // Where the plot sits in the raster (§5.2), for tests and tools that sample the output.
     // The layout of the picture on the output (its mode), else of the current settings.
@@ -239,7 +239,7 @@ std::string Api::statusJson() const
     bool const isReady = ready(&reason);
     auto const ids = makeNmosIds(config_.nmosSeed);
     std::ostringstream out;
-    out << "{\"live\":" << boolean(live()) << ",\"ready\":" << boolean(isReady) << ",\"ready_reason\":" << quote(reason) << ",\"input\":" << inputJson()
+    out << "{\"live\":" << boolean(stalledThread().empty()) << ",\"ready\":" << boolean(isReady) << ",\"ready_reason\":" << quote(reason) << ",\"input\":" << inputJson()
         << ",\"output\":" << outputJson() << ",\"renderer\":" << rendererJson() << ",\"preview\":" << previewJson() << ",\"nmos\":{\"enabled\":"
         << boolean(config_.nmosEnable) << ",\"node_id\":" << quote(ids.node) << ",\"registry\":" << quote(config_.nmosRegistryAddress)
         << ",\"registered\":" << boolean(state_.nmosUp()) << "}}";
@@ -594,7 +594,13 @@ HttpResponse Api::handle(HttpRequest const& request)
     }
     if (path == "/livez")
     {
-        return live() ? jsonResponse(200, "{\"status\":\"ok\"}") : jsonResponse(503, "{\"status\":\"stale\"}");
+        auto const thread = stalledThread();
+        if (thread != stalledLogged_)
+        {
+            stalledLogged_ = thread;
+            thread.empty() ? logInfo("media_threads_ok", {}) : logError("media_thread_stalled", {{"thread", thread}});
+        }
+        return thread.empty() ? jsonResponse(200, "{\"status\":\"ok\"}") : jsonResponse(503, "{\"status\":\"stale\",\"thread\":" + quote(thread) + "}");
     }
     if (path == "/readyz")
     {

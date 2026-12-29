@@ -150,10 +150,13 @@ def main():
         change("1920x1080", 50)
         agree("back again", (1920, 1080), 50)
         before = connection(f"senders/{sender}/active")["transport_params"]
-        status, body = http(f"/x-nmos/connection/v1.2/single/senders/{sender}/staged", NMOS, "PATCH",
-                            {"activation": {"mode": "activate_immediate"}, "transport_params": [{"mxl_domain_id": "auto", "mxl_flow_id": "auto"}]})
-        after = connection(f"senders/{sender}/active")["transport_params"]
-        expect("sender: \"auto\" is the flow it writes", status == 200 and after == before, f"{status} {before} -> {after}")
+        for value, enable in ((None, False), (None, True), ("auto", False), ("auto", True)):
+            status, body = http(f"/x-nmos/connection/v1.2/single/senders/{sender}/staged", NMOS, "PATCH",
+                                {"master_enable": enable, "activation": {"mode": "activate_immediate"},
+                                 "transport_params": [{"mxl_domain_id": value, "mxl_flow_id": value}]})
+            after = connection(f"senders/{sender}/active")
+            expect(f"sender: {json.dumps(value)} is the flow it writes, master_enable {enable}",
+                   status == 200 and (after["master_enable"], after["transport_params"]) == (enable, before), f"{status} {before} -> {after}")
 
         receiver = node("receivers")[0]["id"]
         for enable in (True, False):

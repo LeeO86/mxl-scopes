@@ -22,5 +22,6 @@ std::vector<DomainInfo> scanDomains(std::string const& root);
 // then an original before a mirror.
 std::optional<DomainInfo> resolveDomain(std::string const& root, std::string const& id, std::string const& flowId = {}, std::string const& livePath = {});
 bool isMirrorDomain(std::string const& domainDir);
+std::string lowerId(std::string id);
 std::optional<std::string> readDomainId(std::string const& domainDir);
 } // namespace scopes

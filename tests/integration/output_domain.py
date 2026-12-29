@@ -7,7 +7,8 @@ Someone removes the domain, or only its domain_def.json, or removes it in the mo
 changes: within 3 s it is there again with the same id and grains are read from the flow. A second scope
 with the same seed (a replacement that starts before the old one has ended) keeps the domain when the
 first one stops with MXL_CLEANUP_ON_EXIT=true; the last one removes it.
-A directory with another id, or with another domain below it, is never cleaned up.
+A directory with another id, or with another domain below it, is never cleaned up; with MXL_OUTPUT_DOMAIN_ID
+set to another id the start ends with 78.
 Two scopes with the same ids that both run on do not delete each other's flow after a removal.
 A directory of the own flow without a data file, left by a killed process, does not stop the output.
 A start with WEB_PORT or NMOS_PORT in use ends with 75.
@@ -145,6 +146,40 @@ def foreign(port):
     print("foreign: ok, nothing removed")
 
 
+def other_id(port):
+    """MXL_OUTPUT_DOMAIN_ID is set and the directory has another id: ends with 78 and writes nothing there."""
+    scopes[port].send_signal(signal.SIGTERM)
+    scopes[port].wait(15)
+    os.makedirs(domain)
+    text = '{"id":"22222222-2222-4222-8222-222222222222","label":"other"}'
+    with open(domain + "/domain_def.json", "w", encoding="utf-8") as out:
+        out.write(text)
+    second = start(port, ready=False, MXL_OUTPUT_DOMAIN_ID="33333333-3333-4333-8333-333333333333")
+    try:
+        code = second.wait(10)
+    except subprocess.TimeoutExpired:
+        second.kill()
+        second.wait()
+        raise AssertionError("it runs") from None
+    with open(domain + "/domain_def.json", encoding="utf-8") as source:
+        if code != 78 or os.listdir(domain) != ["domain_def.json"] or source.read() != text:
+            raise AssertionError(f"ended with {code}, files {os.listdir(domain)}")
+    # The same id with capital letters, in the setting or in the file, is the same domain: it runs and is cleaned up.
+    same = "abcdefab-2222-4222-8222-222222222222"
+    for in_file, in_setting in ((same, same.upper()), (same.upper(), same)):
+        os.makedirs(domain, exist_ok=True)
+        with open(domain + "/domain_def.json", "w", encoding="utf-8") as out:
+            out.write(json.dumps({"id": in_file, "label": "mxl-scopes"}))
+        try:
+            scopes[port] = start(port, MXL_OUTPUT_DOMAIN_ID=in_setting)
+        except AssertionError:
+            raise AssertionError(f"file {in_file}, setting {in_setting}: does not run") from None
+        scopes[port].send_signal(signal.SIGTERM)
+        if scopes[port].wait(15) != 143 or os.path.exists(domain):
+            raise AssertionError(f"file {in_file}, setting {in_setting}: the own domain was not removed")
+    print("other_id: ok, 78; capital letters are the same id")
+
+
 def replacement(port):
     """The first scope (port) ends after its replacement has started."""
     second = start(port + 1)
@@ -238,7 +273,7 @@ scopes = {}
 
 def main():
     failed = []
-    for number, case in enumerate([removed, file_removed, removed_at_format_change, foreign, replacement, two_live, half_flow, port_in_use]):
+    for number, case in enumerate([removed, file_removed, removed_at_format_change, foreign, other_id, replacement, two_live, half_flow, port_in_use]):
         if ONLY and case.__name__ not in ONLY:
             continue
         port = WEB + 2 * number

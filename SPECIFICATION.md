@@ -371,7 +371,7 @@ The cost is one NMOS node and one web endpoint per scope. If productions need ma
 - `NMOS_TAGS` on the node and the device. The flow carries `description` = the mode title (for example `Luma waveform`), updated when the mode changes (same flow id).
 - The output flow and sender carry the tag `urn:x-mxl:tag:scope-mode/v1.0` = `[<mode>]` (any mode of §5.1 that is built, `vectorscope` included) (`TODO_` confirm the tag namespace with the platform).
 - UUIDv5 ids from `NMOS_SEED` (RFC 4122 URL namespace) with the names `mxl-scopes/<seed>/node`, `/device`, `/domain`, `/in/video`, `/out/video/source`, `/out/video/sender`, `/out/video/flow/<format-token>`; the token is `<width>x<height>p<rate>`, with `a` appended for a v210a output, so format, rate and key each give their own flow id.
-- Senders report `mxl_domain_id` and the current `mxl_flow_id`; `master_enable` is true while the writer writes.
+- Senders report `mxl_domain_id` and the current `mxl_flow_id`; `auto` and `null` in a PATCH mean these. IS-05 `master_enable: false` on the sender stops the writer and removes the flow from the disk; `true` writes it again with the same id, the first grain within 1 s. Only an activation switches it. The state is kept in `<SCOPES_STATE_DIR>/senders.json` and restored at start (not with `NMOS_ENABLE=false`). While it is off, the source, flow and sender resources stay, the picture is still drawn for the preview and the snapshot, no output frames are counted, and the scope is ready. Log `sender_enabled` / `sender_disabled` with the address of the client (the last one that sent a PATCH to the sender; for a scheduled activation the one that scheduled it). Without `MXL_OUTPUT_DOMAIN_ID`, in a directory with another id, a flow left by a killed process stays on the disk while the sender is off: nothing is cleaned up in a domain that is not ours.
 - No audio flows. No output receivers.
 
 ---
@@ -413,7 +413,7 @@ Precedence: environment > `SCOPES_CONFIG_FILE` (flat JSON, keys are the variable
 | `SCOPES_PREVIEW_MODE` | `webrtc` | restart | `webrtc` or `off` |
 | `SCOPES_PREVIEW_FPS` | 25 | live | 1–30, capped at the update rate |
 | `SCOPES_PREVIEW_HEIGHT` | 540 | restart | 270–1080, even |
-| `SCOPES_STATE_DIR` | `/config` | restart | `config.json`, `routes.json`, `mediamtx.yml` |
+| `SCOPES_STATE_DIR` | `/config` | restart | `config.json`, `routes.json`, `senders.json`, `mediamtx.yml`. Second name in the environment: `STATE_DIR` (empty: not set; both with different values: 78) |
 | `SCOPES_CONFIG_FILE` | empty | restart | flat JSON; empty uses `<SCOPES_STATE_DIR>/config.json` |
 
 ### 8.2 Platform settings (same names and meaning as the siblings)
@@ -423,7 +423,7 @@ Precedence: environment > `SCOPES_CONFIG_FILE` (flat JSON, keys are the variable
 | `HOST_ID` | hostname | restart |
 | `MXL_DOMAIN_SCAN_PATH` | `/Volumes/mxl` | restart |
 | `MXL_OUTPUT_DOMAIN_DIR` | `/Volumes/mxl/scopes-<seed-short>` | restart |
-| `MXL_OUTPUT_DOMAIN_ID` | UUIDv5 of the seed | restart |
+| `MXL_OUTPUT_DOMAIN_ID` | UUIDv5 of the seed | restart; when set, a directory with another id exits 78 (capital letters do not matter) |
 | `MXL_HISTORY_DURATION_NS` | 200000000 | restart (new domain only) |
 | `MXL_CLEANUP_ON_EXIT` | `false` | restart |
 | `NMOS_ENABLE` | `true` | restart |
@@ -501,8 +501,8 @@ The widget contract of the siblings (platform Appendix B.2; mxl-webrtc-monitor 1
 
 ### 9.4 Probes
 
-- `/livez`: 200 while the renderer and writer heartbeats are younger than 5 s. Never depends on the registry.
-- `/readyz`: 200 when the writer heartbeat is fresh, the output flow exists and, with a registry address set and `NMOS_ENABLE=true`, the Query API returned this process's node at least once since the start; before that 503 with `reason` (`writer_stale`, `no_output_flow`, `not_registered`). A registry that goes away later does not change the code: `nmos_registered` in the body (only with a registry address) and `nmos_registry_up` say it. `timing_trusted` is false when CLOCK_TAI is not UTC + 37 s. An input in `waiting` or `no_signal` does not fail readiness (the output carries the state). The preview does not count.
+- `/livez`: 503 when the renderer or the writer thread has not moved for 10 s, with `thread` in the body and the log line `media_thread_stalled`; else 200, also during the start. Never depends on the input, the registry or the preview.
+- `/readyz`: 200 when the writer heartbeat is fresh, the output flow exists or IS-05 has switched the sender off (§7.1), and, with a registry address set and `NMOS_ENABLE=true`, the Query API returned this process's node at least once since the start; before that 503 with `reason` (`writer_stale`, `no_output_flow`, `not_registered`). A registry that goes away later does not change the code: `nmos_registered` in the body (only with a registry address) and `nmos_registry_up` say it. `timing_trusted` is false when CLOCK_TAI is not UTC + 37 s. An input in `waiting` or `no_signal` does not fail readiness (the output carries the state). The preview does not count.
 
 ---
 
@@ -530,6 +530,7 @@ Prefix `mxl_scopes_`.
 | `output_frames_total` | counter | |
 | `output_frames_late_total` | counter | grains written after their time, and one for every missed grain: do not add it to `output_frames_missed_total`. It rises when the container is held back by its CPU limit or shares busy cores (docs/performance.md) |
 | `output_frames_missed_total` | counter | |
+| `sender_enabled` | gauge 0/1 | `sender`; 0 while IS-05 has switched it off (§7.1) |
 | `output_flow_restored_total` | counter | the output domain or flow was removed under the running scope and made again (§11) |
 | `luma_min_code`, `luma_max_code`, `luma_mean_code` | gauge | the measurements of §4.7; absent while null |
 | `luma_below_legal_ratio`, `luma_above_legal_ratio` | gauge | |
@@ -548,7 +549,7 @@ Buckets for `analyse_seconds` and `render_seconds`: 0.5, 1, 2, 4, 8, 16, 32 ms. 
 
 ## 11. Process lifecycle and failure handling
 
-Startup: validate config (else 78) → state directory → SIMD level → own preview mode: `mediamtx.yml` and the child → output domain (78 if a mirror or not creatable; `domain_id_mismatch` logged and the file's id kept) → bind web and NMOS (else 75) → restore the route → start reader, renderer, writer → register.
+Startup: validate config (else 78) → state directory → SIMD level → own preview mode: `mediamtx.yml` and the child → output domain (78 if a mirror, not creatable, or with another id than a set `MXL_OUTPUT_DOMAIN_ID`; without that setting `domain_id_mismatch` is logged and the file's id kept) → bind web and NMOS (else 75) → restore the route → start reader, renderer, writer → register.
 
 | Failure | Behaviour |
 | --- | --- |
@@ -642,6 +643,8 @@ The Kubernetes default for the catalog (§15) comes from these numbers.
 ### 14.2 Integration (CI, CPU, real MXL in a temp root)
 
 `tests/integration/scope.sh`: pattern writer (bars and ramp, 1080p50) and registry stand-in; IS-05 activation; `/readyz` 200; output `flow_def.json` matches the raster and media type (v210, then v210a with `SCOPES_OUTPUT_KEY=true`); sampled output pixels show trace at the expected rows and background elsewhere; key plane 0 on the background; a `PATCH /api/v1/scope` changes the mode at a later grain without a new flow id; `SCOPES_OUTPUT_FORMAT` change mints a new flow id and the sender follows; update counter matches the update rate over 10 s; routing to a missing flow → `waiting` → writer starts → `running`; a persisted route is restored at start; `/metrics` exposes `mxl_scopes_updates_total`; config export and import; SIGTERM exits 143, the node leaves the Query API and the domain is removed with `MXL_CLEANUP_ON_EXIT=true`.
+
+`tests/integration/sender_enable.py`: the sender off and on by IS-05, off twice, off over a restart and a format change, with two readers; IS-05, IS-04, the status, the metric and the disk agree.
 
 `tests/integration/preview.sh`: as mxl-multiviewer's (own mode, shared mode, MediaMTX killed and restarted, `/widgets` and the widget page).
 

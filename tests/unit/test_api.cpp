@@ -6,6 +6,7 @@
 #include "util/jsonutil.hpp"
 
 #include <filesystem>
+#include <fstream>
 #include <unistd.h>
 
 using namespace scopes;
@@ -63,7 +64,7 @@ picojson::value parse(std::string const& body)
 TEST_CASE("probes follow the heartbeats and the output flow")
 {
     Fixture f;
-    CHECK(f.call("GET", "/livez").status == 503);
+    CHECK(f.call("GET", "/livez").status == 200); // starting is not a stall
     CHECK(f.call("GET", "/readyz").status == 503);
     f.state->beatRenderer(taiNowNs());
     f.state->beatWriter(taiNowNs());
@@ -77,6 +78,43 @@ TEST_CASE("probes follow the heartbeats and the output flow")
     f.state->setTimingTrusted(false);
     CHECK(f.call("GET", "/readyz").status == 200);
     CHECK_FALSE(parse(f.call("GET", "/readyz").body).get("timing_trusted").get<bool>());
+}
+
+TEST_CASE("livez names the media thread that has not moved for 10 s")
+{
+    Fixture f;
+    auto const beat = [&](std::uint64_t rendererAge, std::uint64_t writerAge) {
+        f.state->beatRenderer(taiNowNs() - rendererAge * 1'000'000'000);
+        f.state->beatWriter(taiNowNs() - writerAge * 1'000'000'000);
+        return f.call("GET", "/livez");
+    };
+    CHECK(beat(8, 8).status == 200);
+    CHECK(beat(11, 0).status == 503);
+    CHECK(parse(beat(11, 0).body).get("thread").to_str() == "renderer");
+    CHECK(parse(beat(0, 11).body).get("thread").to_str() == "writer");
+    CHECK(beat(0, 0).status == 200);
+}
+
+TEST_CASE("a sender switched off by IS-05 is ready without a flow, and stays off after a restart")
+{
+    Fixture f;
+    f.state->beatWriter(taiNowNs());
+    OutputView out;
+    out.enabled = false;
+    f.state->setOutput(out);
+    CHECK(f.call("GET", "/readyz").status == 200);
+    CHECK_FALSE(parse(f.call("GET", "/api/v1/output").body).get("enabled").get<bool>());
+
+    CHECK(loadSenderEnabled(f.dir));
+    CHECK(saveSenderEnabled(f.dir, false));
+    CHECK_FALSE(loadSenderEnabled(f.dir));
+    CHECK(saveSenderEnabled(f.dir, true));
+    CHECK(loadSenderEnabled(f.dir));
+    for (char const* broken : {"", "[]", "{\"senders\":{}}", "{\"senders\":[]}", "{\"senders\":[{\"enable\":0}]}"})
+    {
+        std::ofstream(f.dir + "/senders.json") << broken;
+        CHECK(loadSenderEnabled(f.dir));
+    }
 }
 
 TEST_CASE("PATCH /api/v1/scope: valid subsets apply and persist, invalid ones change nothing")

@@ -49,8 +49,8 @@ Environment > `SCOPES_CONFIG_FILE` (flat JSON, else `<SCOPES_STATE_DIR>/config.j
 | `SCOPES_THREADS` | 1 | 1–8 at start: the renderer and `SCOPES_THREADS` − 1 strip workers share the analyse and trace steps (same picture for any count; `renderer.threads` in the status) |
 | `SCOPES_SIMD` | `auto` | `auto`, `avx512`, `avx2`, `scalar` (`auto` = AVX2; AVX-512 only when set to `avx512`, it measured slower so far) |
 | `SCOPES_PREVIEW_MODE`, `SCOPES_PREVIEW_FPS`, `SCOPES_PREVIEW_HEIGHT` | `webrtc`, 25, 540 | the WebRTC preview (H.264, x264; NVENC when a GPU has it) of the platform preview contract: `PREVIEW_PUBLISH_URL` set publishes `<PREVIEW_PATH_PREFIX>/scope` to a shared MediaMTX, empty runs the image's MediaMTX on the `MEDIAMTX_*` ports; `off` publishes nothing |
-| `SCOPES_STATE_DIR` | `/config` | `config.json`, `routes.json`, `mediamtx.yml` (own preview mode) |
-| `MXL_DOMAIN_SCAN_PATH`, `MXL_OUTPUT_DOMAIN_DIR`, `MXL_OUTPUT_DOMAIN_ID`, `MXL_HISTORY_DURATION_NS`, `MXL_CLEANUP_ON_EXIT` | `/Volumes/mxl`, `/Volumes/mxl/scopes-<id>`, UUIDv5 of the seed, 200 ms, `false` | |
+| `SCOPES_STATE_DIR` (or `STATE_DIR`) | `/config` | `config.json`, `routes.json`, `senders.json`, `mediamtx.yml` (own preview mode); both names with different values exit 78 |
+| `MXL_DOMAIN_SCAN_PATH`, `MXL_OUTPUT_DOMAIN_DIR`, `MXL_OUTPUT_DOMAIN_ID`, `MXL_HISTORY_DURATION_NS`, `MXL_CLEANUP_ON_EXIT` | `/Volumes/mxl`, `/Volumes/mxl/scopes-<id>`, UUIDv5 of the seed, 200 ms, `false` | when `MXL_OUTPUT_DOMAIN_ID` is set and the directory has another id, the start ends with 78 |
 | `NMOS_*`, `WEB_*`, `LOG_LEVEL`, `LOG_FORMAT`, `SHUTDOWN_TIMEOUT_S` | as the sibling functions | |
 
 ## API
@@ -71,10 +71,11 @@ Environment > `SCOPES_CONFIG_FILE` (flat JSON, else `<SCOPES_STATE_DIR>/config.j
 - **Flows:** one, `video/v210` (or `video/v210a` with `SCOPES_OUTPUT_KEY=true`), `SCOPES_OUTPUT_FORMAT` at `SCOPES_OUTPUT_RATE`. A change of format, rate or key makes a new flow id, and so does an input with another rate while the rate is `input`: connections to the output have to be made again. A fixed rate keeps the id.
 - **Shared memory:** the output ring holds `MXL_HISTORY_DURATION_NS` (200 ms): 10 grains at 50p, 53 MiB for 1080p50 `video/v210` (measured). With a key it is half as much again, for 2160p four times as much (calculated). It counts towards the container's memory.
 - **Labels:** receiver `Scopes In Video`, sender `Scopes Out Video` (group hints `Scopes In:Video`, `Scopes Out:Video`).
-- **State files** in `SCOPES_STATE_DIR`: `config.json` (settings changed in the UI or by the API) and `routes.json` (the active connection). `mediamtx.yml` is generated at every start. An import merges: settings that are not in the document stay, settings of the environment are skipped, the route applies at the next start.
+- **State files** in `SCOPES_STATE_DIR`: `config.json` (settings changed in the UI or by the API), `routes.json` (the active connection) and `senders.json` (the sender switched on or off by IS-05). `mediamtx.yml` is generated at every start. An import merges: settings that are not in the document stay, settings of the environment are skipped, the route applies at the next start.
 - **Delay:** at most one update interval plus 2 output frames from the input picture to the scope that shows it (25 Hz updates and 50p: 80 ms).
 - **Rights:** any uid that can write the output domain and the state directory, no capabilities, a read-only root file system with a `/tmp` of 16 MiB. No GPU needed. No proxy setting is read, and nothing is fetched from the internet.
-- **Readiness:** `/readyz` is 200 when the output flow exists and the node was registered once. A registry that goes away later shows as `nmos_registered: false` and `mxl_scopes_nmos_registry_up` 0.
+- **Sender off:** IS-05 `master_enable: false` removes the output flow from the disk, `true` writes it again with the same id; the state survives a restart. With `NMOS_ENABLE=false` the sender is always on. Switching on starts like a new flow: 2160p50 with a key and 1 s of history (1.6 GB) loses 13 to 16 grains in the first 3 s, then none.
+- **Readiness:** `/readyz` is 200 when the output flow exists (or NMOS has switched the sender off) and the node was registered once. A registry that goes away later shows as `nmos_registered: false` and `mxl_scopes_nmos_registry_up` 0.
 - **Late grains:** `mxl_scopes_output_frames_late_total` rises when the CPU limit of the container holds the scope back; a missed grain counts as late too ([docs/performance.md](docs/performance.md)).
 - One instance per seed: stop the old one before the new one starts.
 
@@ -115,7 +116,7 @@ Route the receiver "Scopes In Video" over IS-05, open `http://<host>:8170/`, and
 
 - `./build/unit-tests`: the engine (SIMD = scalar byte for byte, threads, cell widths), measurements, key, preview plan and scaler, widgets, API, config.
 - `tests/integration/scope.sh` and `tests/integration/preview.sh` (MediaMTX release binary): the process with MXL, NMOS, the output, the preview and the widget routes.
-- `tests/integration/reopen.py`: a source that pauses, stops, is replaced or moves to another directory; `tests/integration/output_domain.py`: the output domain is removed, or shared with a replacement; `tests/integration/nmos_state.py`: readiness while the registry comes and goes, IS-04 against IS-05 after a format change.
+- `tests/integration/reopen.py`: a source that pauses, stops, is replaced or moves to another directory; `tests/integration/output_domain.py`: the output domain is removed, or shared with a replacement; `tests/integration/nmos_state.py`: readiness while the registry comes and goes, IS-04 against IS-05 after a format change; `tests/integration/sender_enable.py`: the sender switched off and on by IS-05.
 - `tests/nmos/amwa.sh off build/mxl-scopes`: AMWA IS-04-01, IS-05-01, IS-05-02 and BCP-007-03-01 with an nmos-cpp registry (CI); every non-Pass result is listed with its reason in `tests/nmos/amwa-expected-off.json`.
 
 ## Exit codes
@@ -124,4 +125,4 @@ Route the receiver "Scopes In Video" over IS-05, open `http://<host>:8170/`, and
 
 ## Licence
 
-MIT (`LICENSE`).
+The source code is MIT (`LICENSE`). The container image is not only MIT: it ships FFmpeg as Ubuntu builds it (with x264), under the GPL, version 2 or later, and `mxl-scopes` in it is linked with that FFmpeg and with Apache-2.0 code. The binary in the image is therefore distributed under the GPL, version 3, as a whole. Third-party software in the image: [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md), made by `docker/third-party.sh`; after a change of a dependency, copy the new one from the image (`/usr/share/doc/mxl-scopes/`).

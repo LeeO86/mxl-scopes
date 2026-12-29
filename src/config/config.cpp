@@ -568,8 +568,9 @@ Config loadConfig(std::map<std::string, std::string> const& env, std::map<std::s
         // §8.2: /Volumes/mxl/scopes-<seed-short>, the first eight hex digits of the domain id.
         cfg.outputDomainDir = cfg.scanPath + "/scopes-" + ids.domain.substr(0, 8);
     }
-    cfg.outputDomainId = raw("MXL_OUTPUT_DOMAIN_ID");
-    if (cfg.outputDomainId.empty())
+    cfg.outputDomainId = lower(raw("MXL_OUTPUT_DOMAIN_ID"));
+    cfg.outputDomainIdSet = !cfg.outputDomainId.empty();
+    if (!cfg.outputDomainIdSet)
     {
         cfg.outputDomainId = ids.domain;
     }
