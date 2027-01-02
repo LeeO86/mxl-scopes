@@ -26,6 +26,7 @@
 #include <iostream>
 #include <map>
 #include <thread>
+#include <sys/resource.h>
 #include <unistd.h>
 
 extern char** environ;
@@ -86,6 +87,12 @@ int main(int argc, char** argv)
         }
     }
     scopes::setLogFormatJson(true);
+    // As many open files as allowed: nmos-cpp has no limit of connections, and the probes need files too.
+    if (rlimit files{}; ::getrlimit(RLIMIT_NOFILE, &files) == 0)
+    {
+        files.rlim_cur = files.rlim_max;
+        ::setrlimit(RLIMIT_NOFILE, &files);
+    }
     try
     {
         scopes::ConfigStore store(env);

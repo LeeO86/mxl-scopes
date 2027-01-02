@@ -52,6 +52,13 @@ constexpr std::uint64_t kStaleGrainNs = 1'000'000'000;
 // How often the latest picture is copied for GET /api/v1/snapshot.png.
 constexpr auto kSnapshotEvery = std::chrono::milliseconds(500);
 
+// How often flow_def.json of the open flow is looked at: it can be written again under the same id.
+constexpr std::uint64_t kDefCheckNs = 1'000'000'000;
+
+// The largest raster that MXL takes (FlowParser at 218ddaa).
+constexpr int kMaxWidth = 7680;
+constexpr int kMaxHeight = 4320;
+
 struct FlowMeta
 {
     int width = 0;
@@ -73,40 +80,22 @@ FlowMeta parseFlow(std::string const& body)
     {
         return meta;
     }
-    auto const& obj = root.get<picojson::object>();
-    auto const num = [&](picojson::object const& from, char const* key) {
-        auto const it = from.find(key);
-        return it != from.end() && it->second.is<double>() ? static_cast<int>(it->second.get<double>()) : 0;
-    };
-    meta.width = num(obj, "frame_width");
-    meta.height = num(obj, "frame_height");
+    // 0 when it is not a whole number in the range of MXL: formatProblem() refuses it.
+    meta.width = json::fieldInt(root, "frame_width", 1, kMaxWidth).value_or(0);
+    meta.height = json::fieldInt(root, "frame_height", 1, kMaxHeight).value_or(0);
     meta.mediaType = json::fieldString(root, "media_type").value_or("");
     meta.label = json::fieldString(root, "label").value_or("");
     meta.colorspace = json::fieldString(root, "colorspace").value_or("");
     meta.interlaced = json::fieldString(root, "interlace_mode").value_or("").rfind("interlaced", 0) == 0;
-    if (auto const rate = obj.find("grain_rate"); rate != obj.end() && rate->second.is<picojson::object>())
-    {
-        meta.rateNum = num(rate->second.get<picojson::object>(), "numerator");
-        meta.rateDen = std::max(1, num(rate->second.get<picojson::object>(), "denominator"));
-    }
+    auto const& rate = root.get("grain_rate");
+    meta.rateNum = json::fieldInt(rate, "numerator", 1, 1'000'000'000).value_or(0);
+    meta.rateDen = json::fieldInt(rate, "denominator", 1, 1'000'000'000).value_or(1);
     return meta;
 }
 
-std::string readFlowDef(mxlInstance instance, std::string const& flowId)
+std::filesystem::path flowDefFile(std::string const& domainDir, std::string const& flowId)
 {
-    std::size_t size = 0;
-    mxlGetFlowDef(instance, flowId.c_str(), nullptr, &size);
-    if (size == 0)
-    {
-        size = 16384;
-    }
-    std::string buffer(size, '\0');
-    if (mxlGetFlowDef(instance, flowId.c_str(), buffer.data(), &size) != MXL_STATUS_OK)
-    {
-        return {};
-    }
-    buffer.resize(std::strlen(buffer.c_str()));
-    return buffer;
+    return std::filesystem::path(domainDir) / (flowId + ".mxl-flow") / "flow_def.json";
 }
 
 // Device and inode of a flow's data file, zeros when there is none.
@@ -414,6 +403,9 @@ struct MediaIo::Impl
         std::pair<dev_t, ino_t> openFile;
         std::pair<dev_t, ino_t> invalidFile;
         std::uint64_t invalidAt = 0;
+        // When the open flow's flow_def.json was written, and the next look at it.
+        std::filesystem::file_time_type defTime;
+        std::uint64_t nextDefCheck = 0;
         // Lines of one grain (half the frame for an interlaced flow) and grains per update.
         int grainRows = 0;
         int fields = 1;
@@ -686,7 +678,10 @@ struct MediaIo::Impl
                 backoff = 250;
                 newReader = true;
                 lastSign = mxlGetTime();
-                meta = parseFlow(readFlowDef(instance, route.flowId));
+                std::error_code ec;
+                defTime = std::filesystem::last_write_time(flowDefFile(openDomainPath, route.flowId), ec);
+                nextDefCheck = mxlGetTime() + kDefCheckNs;
+                meta = parseFlow(json::readSmallFile(flowDefFile(openDomainPath, route.flowId)));
                 mxlFlowInfo info{};
                 grainCount = 0;
                 if (mxlFlowReaderGetInfo(reader, &info) == MXL_STATUS_OK)
@@ -731,6 +726,17 @@ struct MediaIo::Impl
                 closeReader();
                 wait(1000);
                 continue;
+            }
+            if (mxlGetTime() > nextDefCheck)
+            {
+                // flow_def.json was written again under the same flow id: open the flow again with the new raster.
+                nextDefCheck = mxlGetTime() + kDefCheckNs;
+                std::error_code ec;
+                if (auto const time = std::filesystem::last_write_time(flowDefFile(openDomainPath, route.flowId), ec); !ec && time != defTime)
+                {
+                    closeReader();
+                    continue;
+                }
             }
             // The input's frame rate: for an interlaced flow two field grains make one frame.
             double const frameHz = static_cast<double>(meta.rateNum) / meta.rateDen / fields;
@@ -796,6 +802,22 @@ struct MediaIo::Impl
                 ++view.resyncs;
                 metrics.inc("input_resyncs_total", {});
                 haveCursor = false;
+                // MXL gives out the newest grainCount - 1 grains: with a history of one grain there is never one.
+                if (haveGrain)
+                {
+                    staleState(mxlGetTime());
+                }
+                else
+                {
+                    view.state = "waiting";
+                    view.reason = grainCount < 2 ? "history_too_short" : "no_grain";
+                }
+                publishView();
+                if (!haveGrain || view.state == "no_signal")
+                {
+                    showState(settings);
+                }
+                wait(5);
                 continue;
             }
             bool sign = false;
@@ -1023,6 +1045,9 @@ struct MediaIo::Impl
                         accGrains = 0;
                         accWallMs = 0;
                         accCpuMs = 0;
+                        // The oldest grain that MXL gives out, and the tick falls on the moment it is replaced:
+                        // analyse the next one as soon as it arrives.
+                        redraw = *std::min_element(indexes, indexes + fields) + grainCount <= newest + 2;
                     }
                     else
                     {
@@ -1578,13 +1603,14 @@ void MediaIo::removeOwnDomain()
         logWarn("domain_cleanup_skipped", {{"path", config.outputDomainDir}, {"reason", "another process writes a flow in it"}});
         return;
     }
-    std::filesystem::remove_all(config.outputDomainDir, ec);
-    if (ec)
+    if (removeDomain(config.outputDomainDir))
     {
-        logError("domain_cleanup_failed", {{"path", config.outputDomainDir}, {"error", ec.message()}});
-        return;
+        logInfo("domain_removed", {{"path", config.outputDomainDir}});
     }
-    logInfo("domain_removed", {{"path", config.outputDomainDir}});
+    else
+    {
+        logWarn("domain_kept", {{"path", config.outputDomainDir}, {"reason", "it has files that are not from MXL"}});
+    }
 }
 
 std::string MediaIo::domainId() const

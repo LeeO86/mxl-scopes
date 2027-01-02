@@ -2,6 +2,26 @@
 
 ## [Unreleased]
 
+Changes to know before the update:
+
+- **A reverse proxy must pass `Host` or `X-Forwarded-Host` as the browser sent it**, with a port other than 80 and 443. `WEB_PORT` now answers 403 to a change or a WebSocket from a page whose `Origin` is neither of them. Requests without an `Origin` (scripts, probes) work as before. `/widgets` and `NMOS_PORT` keep their CORS headers.
+- **A request body has at most 256 KiB** (was 16 MiB); more is answered with 413. Settings and routes are a few KiB.
+- `MXL_CLEANUP_ON_EXIT=true` removes only MXL's files from the output domain. When there are other files, they and the directory stay, with `domain_kept` in the log.
+
+Added:
+
+- Checks of `flow_def.json` and `domain_def.json`: at most 64 KiB, and a raster in whole numbers. The input shows `format_mismatch` while the file is wrong.
+- The reason `history_too_short` of the input, when the source keeps only one grain.
+- More limits on `WEB_PORT`: a WebSocket client that is more than 256 KiB behind is closed (was 1 MiB), and large answers that clients do not read take at most 64 MiB together, then 503.
+
+Fixed:
+
+- JSON with a number that is too large is refused, in requests and in files.
+- A `flow_def.json` that is written again under the same flow id is used within 3 s. Before, the old raster stayed.
+- No scope picture with an input offset (`SCOPES_INPUT_OFFSET_GRAINS`) as long as the source's history, or with a source that keeps two grains.
+- A source with a history of one grain took a whole CPU.
+- `/livez` and `/readyz` answer also with more than 1000 idle connections on `NMOS_PORT` (the scope raises its limit of open files to the highest allowed), and while many clients load the snapshot: a new one is encoded at most every 500 ms per scale.
+
 ## 1.6.0 (2026-12-29)
 
 Changes to know before the update:

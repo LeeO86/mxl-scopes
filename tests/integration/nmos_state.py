@@ -167,6 +167,21 @@ def main():
             seen = node(f"receivers/{receiver}")["subscription"]["active"], connection(f"receivers/{receiver}/active")["master_enable"]
             expect(f"receiver without a sender id, master_enable {enable}: IS-04 and IS-05 agree", seen == (enable, enable), seen)
 
+        # The NMOS tab of the web UI is a page of the web port: the browser asks first, then sends the PATCH.
+        path, page = f"/x-nmos/connection/v1.2/single/receivers/{receiver}/staged", f"http://127.0.0.1:{WEB}"
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        asked = urllib.request.Request(f"http://127.0.0.1:{NMOS}{path}", method="OPTIONS", headers={
+            "Origin": page, "Access-Control-Request-Method": "PATCH", "Access-Control-Request-Headers": "content-type"})
+        sent = urllib.request.Request(f"http://127.0.0.1:{NMOS}{path}", method="PATCH", headers={"Origin": page, "Content-Type": "application/json"},
+                                      data=b'{"master_enable":false,"activation":{"mode":"activate_immediate"}}')
+        with opener.open(asked, timeout=5) as reply:
+            allow = {name: reply.headers.get("Access-Control-Allow-" + name, "") for name in ("Origin", "Methods", "Headers")}
+        expect("NMOS port: a page may send a PATCH with Content-Type",
+               allow["Origin"] in ("*", page) and "PATCH" in allow["Methods"] and "content-type" in allow["Headers"].lower(), allow)
+        with opener.open(sent, timeout=5) as reply:
+            expect("NMOS port: the PATCH of a page is taken and it can read the answer",
+                   reply.status == 200 and reply.headers.get("Access-Control-Allow-Origin") in ("*", page), (reply.status, dict(reply.headers)))
+
         # Killed: the registry keeps the old record. The new process is ready only after its own registration.
         scope.kill()
         scope.wait()

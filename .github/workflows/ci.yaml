@@ -164,6 +164,9 @@ jobs:
       - name: Integration (the output domain is removed or shared)
         run: LD_LIBRARY_PATH=/opt/mxl/lib python3 tests/integration/output_domain.py build/mxl-scopes build/mxl-scopes-sample
 
+      - name: Integration (wrong flow and domain files, a short history, idle clients)
+        run: LD_LIBRARY_PATH=/opt/mxl/lib python3 tests/integration/limits.py build/mxl-scopes build/mxl-scopes-writer
+
       - name: Integration (readiness, IS-04 against IS-05)
         run: LD_LIBRARY_PATH=/opt/mxl/lib python3 tests/integration/nmos_state.py build/mxl-scopes
 

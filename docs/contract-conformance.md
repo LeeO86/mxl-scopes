@@ -2,7 +2,7 @@
 
 How mxl-scopes meets the contract for MXL media functions. Status: met, gap, or not applicable. § means `SPECIFICATION.md`. "Tested with the image" means by hand with the container image, not in CI. A SHOULD that is not met is a gap too, or is named with "SHOULD" in the text.
 
-135 met, 7 gaps, 47 not applicable.
+136 met, 6 gaps, 47 not applicable.
 
 | Id | Status | Evidence |
 | --- | --- | --- |
@@ -25,7 +25,7 @@ How mxl-scopes meets the contract for MXL media functions. Status: met, gap, or 
 | MXL-4 | met | Only `MXL_OUTPUT_DOMAIN_DIR` is written; a mirror there exits 78 (tested with the image), and so does a directory with another id than `MXL_OUTPUT_DOMAIN_ID` (`tests/integration/output_domain.py` "other_id"). Without that setting the scope takes the id it finds (log `domain_id_mismatch`) and writes there; it never cleans up or removes such a directory. |
 | MXL-5 | met | `domain_def.json` and `options.json` are only written when they are missing (`src/mxlio/io.cpp`). |
 | MXL-6 | met | No `hostIPC` in `deploy/`; tested in containers with their own IPC namespace. |
-| MXL-18 | met | Clean-up of old flows and removal only with the own id in `domain_def.json`, read again right before; never with another domain inside or while another process writes there. `tests/integration/output_domain.py`. |
+| MXL-18 | met | Clean-up of old flows and removal only with the own id in `domain_def.json`, read again right before; never with another domain inside or while another process writes there; files that are not MXL's stay. `tests/integration/output_domain.py`. |
 | MXL-7 | met | Reads and writes `video/v210` and `video/v210a`. |
 | MXL-8 | met | The flow id depends on raster, rate and key; README says which settings change it. `tests/integration/nmos_state.py`. |
 | MXL-9 | met | `MXL_HISTORY_DURATION_NS`, default 200 ms. |
@@ -33,7 +33,7 @@ How mxl-scopes meets the contract for MXL media functions. Status: met, gap, or 
 | MXL-11 | not applicable | No audio. The video writer gives 1, and it commits one grain at a time (`src/mxlio/io.cpp`). |
 | MXL-12 | met | `tests/integration/reopen.py`: 23 cases, the new picture within 3 s; also with a long hold time and with `SCOPES_ACCUMULATE=all`. A mirror and its origin with the same domain id, one or both of them dead, are part of it. |
 | MXL-13 | met | `input_grains_skipped_total`, `input_grains_invalid_total`, `input_resyncs_total`. |
-| MXL-14 | met | `SCOPES_INPUT_OFFSET_GRAINS`. |
+| MXL-14 | met | `SCOPES_INPUT_OFFSET_GRAINS`, at most what the history of the source allows (`tests/integration/limits.py`). |
 | MXL-15 | met | Commit in `docker/Dockerfile` and `.github/workflows/ci.yaml`. |
 | MXL-16 | not applicable | A rule for the whole installation; the commit is in the label `io.dmf.mxl.revision` and in `mxl_scopes_info`. |
 | MXL-17 | met | No change of the commit since 1.0.0; it would be an entry of its own in `CHANGELOG.md`. |
@@ -75,12 +75,12 @@ How mxl-scopes meets the contract for MXL media functions. Status: met, gap, or 
 | NET-4 | met | `deploy/k8s/deployment.yaml` uses the pod network. |
 | NET-5 | met | There are no such listeners. |
 | NET-6 | met | MediaMTX takes RTSP on `127.0.0.1` only (`src/preview/plan.cpp`). |
-| NET-7 | gap | The scope, the settings and the preview (with `PREVIEW_WHEP_URL` / `PREVIEW_HLS_URL`) are made for an HTTPS proxy under its own name. The NMOS tab sends its IS-05 activation to `NMOS_PORT` of the page's host, which a proxy does not serve. SHOULD: the UI uses absolute paths and does not work under a sub-path. Not tested behind a proxy. |
+| NET-7 | gap | The scope, the settings and the preview (with `PREVIEW_WHEP_URL` / `PREVIEW_HLS_URL`) are made for an HTTPS proxy under its own name; the proxy must pass `Host` or `X-Forwarded-Host` (README "API"). The NMOS tab sends its IS-05 activation to `NMOS_PORT` of the page's host, which a proxy does not serve. SHOULD: the UI uses absolute paths and does not work under a sub-path. Not tested behind a proxy. |
 | NET-8 | not applicable | There are no uploads. |
 | HLT-1 | met | Only the heartbeats of the renderer and the writer count (10 s), `tests/unit/test_api.cpp`. |
 | HLT-2 | met | `tests/integration/nmos_state.py`, `tests/unit/test_api.cpp`. "Registered" means that the Query API has returned the node of this process, not an old record. |
 | HLT-3 | met | The input is not part of it. |
-| HLT-4 | gap | 1200 idle connections to `NMOS_PORT` use up the file descriptors: `/livez` and `/readyz` do not answer until they close. The web port keeps at most 256 connections and answers with 1200 idle clients (`tests/unit/test_http.cpp`, "many idle connections" and "a WebSocket client that stops reading does not stall the server"). Not measured under full CPU load. |
+| HLT-4 | met | With 1200 idle connections to `NMOS_PORT` the probes answer (`tests/integration/limits.py`): the scope raises its limit of open files to the highest allowed. `NMOS_PORT` has no limit of its own. The web port keeps at most 256 connections and answers with 1200 idle clients (`tests/unit/test_http.cpp`, "many idle connections" and "a WebSocket client that stops reading does not stall the server"). Not measured under full CPU load. |
 | HLT-5 | not applicable | The start takes less than a second. |
 | HLT-6 | met | README "Exit codes"; 75, 78 and 143 tested with the image. |
 | SHD-1 | met | 143 after 0.4 s in the lab: media stopped, node deleted, then the domain removed. `tests/integration/scope.sh`. |
@@ -154,7 +154,7 @@ How mxl-scopes meets the contract for MXL media functions. Status: met, gap, or 
 | SEC-2 | met | Tested with all capabilities dropped and `no-new-privileges`. |
 | SEC-3 | met | Tested with a read-only root file system and a `/tmp` of 16 MiB. |
 | SEC-4 | not applicable | It writes its output domain into the MXL root. |
-| SEC-5 | not applicable | There are no uploads. An import is JSON of at most 16 MiB. |
+| SEC-5 | not applicable | There are no uploads. An import is JSON of at most 256 KiB. |
 | RES-1 | met | `docs/performance.md`, README. |
 | RES-2 | met | No fixed CPUs; the number of threads is `SCOPES_THREADS`. |
 | RES-3 | not applicable | There are no memory checks. |
