@@ -66,6 +66,8 @@ Environment > `SCOPES_CONFIG_FILE` (flat JSON, else `<SCOPES_STATE_DIR>/config.j
 | `GET`, `PUT /api/v1/config`; `GET /api/v1/config/export`, `POST /api/v1/config/import`, `GET /api/v1/config/env` | settings with their origin |
 | `/livez`, `/readyz`, `/metrics` | probes; Prometheus, prefix `mxl_scopes_` |
 
+There is no login: run it in a trusted network or behind a proxy with a login. A browser page of another site can neither change anything on `WEB_PORT` nor open the WebSocket (403). The `Origin` must be the `Host` or the `X-Forwarded-Host` of the request, so **a reverse proxy must pass one of them as the browser sent it, with a port other than 80 and 443** (nginx: `proxy_set_header Host $http_host;`). Requests without an `Origin` (scripts, probes) are accepted. A request body has at most 256 KiB.
+
 ## What an instance writes and needs
 
 - **Flows:** one, `video/v210` (or `video/v210a` with `SCOPES_OUTPUT_KEY=true`), `SCOPES_OUTPUT_FORMAT` at `SCOPES_OUTPUT_RATE`. A change of format, rate or key makes a new flow id, and so does an input with another rate while the rate is `input`: connections to the output have to be made again. A fixed rate keeps the id.

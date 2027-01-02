@@ -2,10 +2,11 @@
 
 #include "util/jsonutil.hpp"
 
+#include <unistd.h>
+
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
-#include <fstream>
 
 namespace scopes
 {
@@ -13,14 +14,8 @@ namespace
 {
 std::optional<picojson::value> readJson(std::filesystem::path const& file)
 {
-    std::ifstream in(file);
-    if (!in)
-    {
-        return std::nullopt;
-    }
-    std::string body((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     std::string error;
-    auto const root = json::parse(body, error);
+    auto const root = json::parse(json::readSmallFile(file), error);
     if (!error.empty())
     {
         return std::nullopt;
@@ -124,5 +119,24 @@ std::optional<DomainInfo> resolveDomain(std::string const& root, std::string con
         }
     }
     return best;
+}
+
+bool removeDomain(std::string const& domainDir)
+{
+    std::vector<std::filesystem::path> own;
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(domainDir, ec), end; !ec && it != end; it.increment(ec))
+    {
+        auto const name = it->path().filename().string();
+        if (it->path().extension() == ".mxl-flow" || name.rfind(".mxl-tmp-", 0) == 0 || name == "domain_def.json" || name == "options.json")
+        {
+            own.push_back(it->path());
+        }
+    }
+    for (auto const& path : own)
+    {
+        std::filesystem::remove_all(path, ec);
+    }
+    return ::rmdir(domainDir.c_str()) == 0; // only when it is empty
 }
 } // namespace scopes

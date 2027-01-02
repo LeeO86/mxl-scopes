@@ -28,12 +28,20 @@ namespace scopes
 {
 namespace
 {
-constexpr std::size_t kMaxBodyBytes = 16u * 1024u * 1024u;
+// Settings and routes are a few KiB. With kMaxConnections, all requests together stay below 80 MiB.
+constexpr std::size_t kMaxBodyBytes = 256u * 1024u;
 // A request head larger than this is refused (431) before it is parsed.
 constexpr std::size_t kMaxHeaderBytes = 64u * 1024u;
 // A WebSocket client with more than this queued is too slow and is dropped, so one stalled
 // client never holds the server or the probes (§9.4).
-constexpr std::size_t kMaxWebSocketQueue = 1024u * 1024u;
+constexpr std::size_t kMaxWebSocketQueue = 256u * 1024u;
+// All answers together that clients have not read yet: with more, a large answer is refused (503).
+constexpr std::size_t kMaxQueued = 64u * 1024u * 1024u;
+constexpr std::size_t kSmallAnswer = 64u * 1024u; // the probes always fit
+// Read at most this often from one connection before the others have their turn.
+constexpr int kReadsPerTurn = 16;
+// New connections per turn, far below kMaxConnections: a new one is read before others can push it out.
+constexpr int kAcceptsPerTurn = 64;
 // An HTTP connection without progress (an incomplete request, a reply nobody reads) is closed
 // after this long. Open WebSockets have no idle limit; their queue bound drops slow ones.
 constexpr auto kIdleTimeout = std::chrono::seconds(30);
@@ -62,6 +70,8 @@ std::string statusText(int status)
         return "No Content";
     case 400:
         return "Bad Request";
+    case 403:
+        return "Forbidden";
     case 404:
         return "Not Found";
     case 405:
@@ -127,6 +137,39 @@ std::string httpMessage(HttpResponse const& response)
     return message;
 }
 } // namespace
+
+bool originAllowed(HttpRequest const& request)
+{
+    auto const header = [&](char const* name) {
+        auto const it = request.headers.find(name);
+        return it == request.headers.end() ? std::string{} : it->second;
+    };
+    auto const origin = header("origin");
+    if (origin.empty())
+    {
+        return true;
+    }
+    auto const scheme = origin.find("://");
+    if (scheme == std::string::npos || origin.find_first_of(", \t") != std::string::npos)
+    {
+        return false;
+    }
+    // Lower case, the first host of a proxy's list, without the default ports.
+    auto const normal = [](std::string text) {
+        text.erase(std::min(text.find_first_of(", \t"), text.size()));
+        text = lower(text);
+        for (std::string const port : {":80", ":443"})
+        {
+            if (text.ends_with(port))
+            {
+                return text.substr(0, text.size() - port.size());
+            }
+        }
+        return text;
+    };
+    auto const site = normal(origin.substr(scheme + 3));
+    return !site.empty() && (site == normal(header("host")) || site == normal(header("x-forwarded-host")));
+}
 
 // One poll thread owns every socket. All sockets are non-blocking; each connection has its
 // own output queue that the poll thread drains when the socket can take more. broadcast()
@@ -256,11 +299,36 @@ struct HttpServer::Impl
     void respond(Conn& conn, HttpRequest const& request)
     {
         HttpResponse response;
-        if (handler)
+        try
         {
-            response = handler(request);
+            if (handler)
+            {
+                response = handler(request);
+            }
+        }
+        catch (std::exception const&)
+        {
+            response = HttpResponse{};
+            response.status = 500;
+            response.contentType = "application/json";
+            response.body = "{\"error\":\"internal error\"}";
         }
         std::lock_guard lock{connMu};
+        if (response.body.size() > kSmallAnswer)
+        {
+            std::size_t queued = response.body.size();
+            for (auto const& other : conns)
+            {
+                queued += other.out.size();
+            }
+            if (queued > kMaxQueued)
+            {
+                response = HttpResponse{};
+                response.status = 503;
+                response.contentType = "application/json";
+                response.body = "{\"error\":\"too many clients\"}";
+            }
+        }
         if (response.websocket)
         {
             auto const keyIt = request.headers.find("sec-websocket-key");
@@ -333,7 +401,7 @@ struct HttpServer::Impl
             }
             if ((fds[0].revents & POLLIN) != 0)
             {
-                for (;;)
+                for (int accepted = 0; accepted < kAcceptsPerTurn; ++accepted)
                 {
                     int const fd = ::accept(listenFd, nullptr, nullptr);
                     if (fd < 0)
@@ -360,7 +428,7 @@ struct HttpServer::Impl
                 if ((revents & (POLLIN | POLLHUP)) != 0)
                 {
                     char buf[16384];
-                    for (;;)
+                    for (int reads = 0; reads < kReadsPerTurn; ++reads)
                     {
                         auto const n = ::recv(conn.fd, buf, sizeof(buf), 0);
                         if (n > 0)
@@ -482,7 +550,7 @@ void HttpServer::start(int port, HttpHandler handler)
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = htonl(INADDR_ANY);
     addr.sin_port = htons(static_cast<std::uint16_t>(port));
-    if (::bind(impl_->listenFd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0 || ::listen(impl_->listenFd, 64) != 0)
+    if (::bind(impl_->listenFd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0 || ::listen(impl_->listenFd, SOMAXCONN) != 0)
     {
         ::close(impl_->listenFd);
         impl_->listenFd = -1;

@@ -341,7 +341,7 @@ The cost is one NMOS node and one web endpoint per scope. If productions need ma
 - Receiver capabilities (BCP-004-01): `video/v210` and `video/v210a`, progressive and interlaced, width 1–3840, height 1–2160, the grain rates of the multiviewer, YCbCr-4:2:2, 10 bits.
 - No audio receiver.
 - IS-05 behaviour as mxl-multiviewer §4.2: an activation with UUIDs is accepted even if the flow is not there yet (`waiting`, backoff 250 ms → 5 s); `master_enable: false` stops the reader (`not_routed`); the active route is saved in `<SCOPES_STATE_DIR>/routes.json` and restored at start, into the reader and into the receiver's IS-05 active state and IS-04 subscription.
-- A format change in the input's `flow_def.json` reconfigures the engine (new lookup tables and strips) at the next update. The output flow does not change.
+- A format change in the input's `flow_def.json` reconfigures the engine (new lookup tables and strips); the file is looked at once a second. The output flow does not change. At most 64 KiB are read, and width and height must be whole numbers, else `format_mismatch`.
 
 ---
 
@@ -562,6 +562,7 @@ Startup: validate config (else 78) → state directory → SIMD level → own pr
 | No new grain for 1 s, and another directory with the same domain id has the flow with a grain younger than 500 ms | that one is opened (a killed writer leaves its files; two dead copies are not swapped); looked for once a second; log `input_other_domain`. The first grain of a newly opened flow counts only when it is younger than 1 s |
 | MXL calls the flow invalid and its data file is still the same one (copied files) | opened again every 2 s, at once when the file is another one; a live copy with the same domain id is looked for |
 | Input not v210/v210a, or outside the caps | `format_mismatch`; output shows `FORMAT`; nothing is analysed |
+| Input with a history of one grain | `waiting` with the reason `history_too_short`: MXL gives out only the newest grainCount − 1 grains |
 | Input format change | reconfigure at the next update; output unchanged |
 | Renderer slower than the update rate | ticks skipped and counted; output keeps its rate |
 | Grain overwritten while analysed | result dropped, `updates_torn_total` |
@@ -570,12 +571,13 @@ Startup: validate config (else 78) → state directory → SIMD level → own pr
 | NVENC unavailable | x264, logged once |
 | JSON with more than 64 nested levels | 400, never parsed |
 | More than 256 open connections on the web port | the one that is quiet for longest is closed, a WebSocket last |
+| A change or a WebSocket on the web port with an `Origin` that is not the `Host` or `X-Forwarded-Host` | 403 |
 | Requested SIMD level missing | next level below, warning |
 | Registry down | keeps running; `/readyz` stays 200 once the node was registered, `nmos_registered` false |
 | Kernel TAI offset not 37 s | keeps running; log `timing_untrusted`, `timing_trusted` 0 (every grain index is off) |
 | State volume full | the old `config.json` and `routes.json` stay; `state_write_failed` logged; a change by the API answers with an error |
 
-SIGTERM or SIGINT, within `SHUTDOWN_TIMEOUT_S`: stop HTTP, stop the preview (RTSP TEARDOWN), stop the media threads and release the MXL reader and writer, delete the IS-04 resources (node last), stop the own MediaMTX, remove the own output domain when `MXL_CLEANUP_ON_EXIT=true` (only when it has the id of this instance, no other domain below it, and no other process writes a flow in it), exit 143.
+SIGTERM or SIGINT, within `SHUTDOWN_TIMEOUT_S`: stop HTTP, stop the preview (RTSP TEARDOWN), stop the media threads and release the MXL reader and writer, delete the IS-04 resources (node last), stop the own MediaMTX, remove the own output domain when `MXL_CLEANUP_ON_EXIT=true` (only when it has the id of this instance, no other domain below it, and no other process writes a flow in it; files that are not MXL's stay, and the directory with them), exit 143.
 
 | Code | Meaning |
 | --- | --- |

@@ -242,6 +242,56 @@ TEST_CASE("a mirror with the id of its origin: the domain that has the flow wins
     fs::remove_all(root);
 }
 
+TEST_CASE("a domain_def.json that is no JSON or larger than 64 KiB is no domain, the others are found")
+{
+    namespace fs = std::filesystem;
+    auto const root = fs::temp_directory_path() / ("scopes-bad-domain-" + std::to_string(::getpid()));
+    std::string const id = "11111111-1111-1111-1111-111111111111";
+    auto const domain = [&](std::string const& name, std::string const& text) {
+        fs::create_directories(root / name);
+        std::ofstream(root / name / "domain_def.json") << text;
+    };
+    domain("a", "{\"id\":1e999}");
+    domain("b", "{\"id\":\"b\",\"x\":-1e999}");
+    domain("c", "{\"id\":\"c\",\"label\":\"" + std::string(70000, 'x') + "\"}");
+    domain("d", "");
+    domain("e", "{\"id\":\"" + id + "\"}");
+    auto const found = scanDomains(root.string());
+    CHECK(found.size() == 1);
+    CHECK(resolveDomain(root.string(), id)->path == (root / "e").string());
+    fs::remove_all(root);
+}
+
+TEST_CASE("the clean-up removes only what MXL makes, and follows no link")
+{
+    namespace fs = std::filesystem;
+    auto const root = fs::temp_directory_path() / ("scopes-clean-" + std::to_string(::getpid()));
+    auto const out = root / "out";
+    auto const fill = [&] {
+        fs::create_directories(out / "a.mxl-flow" / "grains");
+        fs::create_directories(out / ".mxl-tmp-abc");
+        std::ofstream(out / "a.mxl-flow" / "data") << "x";
+        std::ofstream(out / "domain_def.json") << "{}";
+        std::ofstream(out / "options.json") << "{}";
+    };
+    fs::create_directories(root / "elsewhere");
+    std::ofstream(root / "elsewhere" / "keep") << "x";
+    fill();
+    fs::create_directory_symlink(root / "elsewhere", out / "b.mxl-flow");
+    CHECK(removeDomain(out.string()));
+    CHECK_FALSE(fs::exists(out));
+    CHECK(fs::exists(root / "elsewhere" / "keep"));
+    fill();
+    std::ofstream(out / "notes.txt") << "x";
+    fs::create_directories(out / "recordings");
+    CHECK_FALSE(removeDomain(out.string()));
+    CHECK(fs::exists(out / "notes.txt"));
+    CHECK(fs::exists(out / "recordings"));
+    CHECK_FALSE(fs::exists(out / "a.mxl-flow"));
+    CHECK_FALSE(fs::exists(out / "domain_def.json"));
+    fs::remove_all(root);
+}
+
 TEST_CASE("a state file that cannot be written keeps its old content")
 {
     namespace fs = std::filesystem;

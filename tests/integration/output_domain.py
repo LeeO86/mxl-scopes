@@ -143,6 +143,14 @@ def foreign(port):
         away()
         if lost:
             raise AssertionError(f"{directory}: removed {lost}")
+    # A file of someone else in the own domain stays, and the directory with it; the MXL files go.
+    scopes[port] = start(port)
+    with open(domain + "/notes.txt", "w") as out:
+        out.write("x")
+    scopes[port].send_signal(signal.SIGTERM)
+    scopes[port].wait(15)
+    if not os.path.exists(domain) or os.listdir(domain) != ["notes.txt"]:
+        raise AssertionError(f"with a foreign file: {os.listdir(domain) if os.path.exists(domain) else 'the directory is gone'}")
     print("foreign: ok, nothing removed")
 
 

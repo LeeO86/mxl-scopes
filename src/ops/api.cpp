@@ -522,7 +522,9 @@ HttpResponse Api::snapshotPng(std::string const& query) const
     response.contentType = "image/png";
     response.headers.emplace_back("Cache-Control", "no-store");
     std::lock_guard lock{pngMu_};
-    if (pngUpdate_ != snapshot->update || pngScale_ != scale)
+    auto& png = png_[static_cast<std::size_t>(scale - 1)];
+    auto const now = std::chrono::steady_clock::now();
+    if (png.bytes.empty() || (png.update != snapshot->update && now >= png.encoded + std::chrono::milliseconds(500)))
     {
         Frame422 frame;
         frame.allocate(snapshot->width, snapshot->height);
@@ -531,11 +533,11 @@ HttpResponse Api::snapshotPng(std::string const& query) const
         {
             unpackAlpha(snapshot->key.data(), frame);
         }
-        png_ = encodePng(frame, scale);
-        pngUpdate_ = snapshot->update;
-        pngScale_ = scale;
+        png.bytes = encodePng(frame, scale);
+        png.update = snapshot->update;
+        png.encoded = std::chrono::steady_clock::now();
     }
-    response.body = png_;
+    response.body = png.bytes;
     return response;
 }
 
@@ -548,6 +550,10 @@ HttpResponse Api::handle(HttpRequest const& request)
     if (!config_.webEnable && (mutating || webPath))
     {
         return error(404, "the web UI and changes are off (WEB_ENABLE=false)");
+    }
+    if ((mutating || path == "/api/v1/events") && !originAllowed(request))
+    {
+        return error(403, "the request comes from a page of another site");
     }
     if ((path == "/" || path == "/index.html") && method == "GET")
     {

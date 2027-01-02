@@ -268,3 +268,66 @@ TEST_CASE("JSON nested too deeply is refused, not parsed")
     CHECK(f.call("PATCH", "/api/v1/scope", repeat("[", 100000)).status == 400);
     CHECK(f.call("POST", "/api/v1/config/import", repeat("{\"a\":", 60000)).status == 400);
 }
+
+TEST_CASE("a page of another site changes nothing")
+{
+    Fixture f;
+    auto const call = [&](std::string const& method, std::string const& path, std::string const& origin, std::string const& body = "{}") {
+        HttpRequest request;
+        request.method = method;
+        request.path = path;
+        request.body = body;
+        request.headers = {{"content-type", "application/json"}, {"host", "scopes.test:8170"}};
+        if (!origin.empty())
+        {
+            request.headers["origin"] = origin;
+        }
+        return f.api->handle(request);
+    };
+    std::string const mode = "{\"mode\":\"rgb-parade\"}";
+    for (std::string const origin : {"http://other.test", "null"})
+    {
+        CAPTURE(origin);
+        CHECK(call("PATCH", "/api/v1/scope", origin, mode).status == 403);
+        CHECK(call("PUT", "/api/v1/config", origin, "{\"SCOPES_MODE\":\"rgb-parade\"}").status == 403);
+        CHECK(call("POST", "/api/v1/config/import", origin).status == 403);
+        CHECK(call("GET", "/api/v1/events", origin).status == 403);
+        CHECK_FALSE(call("GET", "/api/v1/events", origin).websocket);
+        auto const read = call("GET", "/api/v1/scope", origin); // without CORS the browser keeps it from the page
+        CHECK(read.status == 200);
+        CHECK(read.headers.empty());
+    }
+    CHECK(f.state->settings()->mode == "luma");
+    CHECK(call("GET", "/api/v1/events", "http://scopes.test:8170").websocket);
+    CHECK(call("GET", "/api/v1/events", "").websocket);
+    CHECK(call("PATCH", "/api/v1/scope", "http://scopes.test:8170", mode).status == 200);
+    CHECK(f.state->settings()->mode == "rgb-parade");
+}
+
+TEST_CASE("JSON with a number out of range answers 400")
+{
+    Fixture f;
+    for (std::string const body : {"{\"a\":1e999}", "{\"a\":-1e999}", "{\"settings\":{\"a\":[1e999]}}"})
+    {
+        CAPTURE(body);
+        CHECK(f.call("PUT", "/api/v1/config", body).status == 400);
+        CHECK(f.call("PATCH", "/api/v1/scope", body).status == 400);
+        CHECK(f.call("POST", "/api/v1/config/import", body).status == 400);
+    }
+}
+
+TEST_CASE("whole numbers are checked before they are used")
+{
+    auto const value = [](std::string const& text) {
+        std::string error;
+        return json::fieldInt(json::parse("{\"n\":" + text + "}", error), "n", 1, 7680);
+    };
+    CHECK(value("1") == 1);
+    CHECK(value("7680") == 7680);
+    for (std::string const text : {"0", "-1", "1.5", "7681", "2147483647", "4294967297", "1e300", "-1e300", "1e999", "\"1920\"", "null", "[1]"})
+    {
+        CAPTURE(text);
+        CHECK_FALSE(value(text));
+    }
+    CHECK_FALSE(json::fieldInt(picojson::value(), "n", 1, 7680));
+}

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <array>
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -67,8 +69,13 @@ private:
     // The last encoded snapshot: PNG encoding of a 1080p picture takes about 100 ms.
     mutable std::mutex pngMu_;
     // The snapshot the cached PNG shows (its update number; the writer reuses its buffers).
-    mutable std::uint64_t pngUpdate_ = 0;
-    mutable int pngScale_ = 0;
-    mutable std::string png_;
+    // One per scale (1 to 4), encoded at most every 500 ms: many clients never keep the probes waiting.
+    struct Png
+    {
+        std::uint64_t update = 0;
+        std::chrono::steady_clock::time_point encoded;
+        std::string bytes;
+    };
+    mutable std::array<Png, 4> png_;
 };
 } // namespace scopes

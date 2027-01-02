@@ -24,4 +24,8 @@ std::optional<DomainInfo> resolveDomain(std::string const& root, std::string con
 bool isMirrorDomain(std::string const& domainDir);
 std::string lowerId(std::string id);
 std::optional<std::string> readDomainId(std::string const& domainDir);
+// Removes what MXL makes in a domain (flows, .mxl-tmp-* of a creation that was cut off, domain_def.json,
+// options.json), and the directory when nothing else is in it. Links go, not what they point at.
+// False: the directory is still there.
+bool removeDomain(std::string const& domainDir);
 } // namespace scopes

@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -166,4 +167,85 @@ TEST_CASE("many idle connections do not keep the probes from answering")
     }
     server.stop();
     ::setrlimit(RLIMIT_NOFILE, &before);
+}
+
+TEST_CASE("an exception in the handler answers 500 and the server goes on")
+{
+    HttpServer server;
+    server.start(0, [](HttpRequest const& request) -> HttpResponse {
+        if (request.path == "/bad")
+        {
+            throw std::runtime_error("bad");
+        }
+        return HttpResponse{};
+    });
+    CHECK(exchange(server.port(), "GET /bad HTTP/1.1\r\nHost: x\r\n\r\n", 2000).rfind("HTTP/1.1 500", 0) == 0);
+    CHECK(exchange(server.port(), "GET /livez HTTP/1.1\r\nHost: x\r\n\r\n", 2000).rfind("HTTP/1.1 200", 0) == 0);
+    server.stop();
+}
+
+TEST_CASE("a body above 256 KiB is refused with 413, whatever length it gives")
+{
+    HttpServer server;
+    server.start(0, [](HttpRequest const&) { return HttpResponse{}; });
+    for (std::string const length : {"262145", "4294967296", "18446744073709551615", "-1", "99999999999999999999999"})
+    {
+        CAPTURE(length);
+        auto const answer = exchange(server.port(), "PUT / HTTP/1.1\r\nHost: x\r\nContent-Length: " + length + "\r\n\r\n", 2000);
+        CHECK(answer.rfind("HTTP/1.1 413", 0) == 0);
+    }
+    std::string const body(262144, ' ');
+    CHECK(exchange(server.port(), "PUT / HTTP/1.1\r\nHost: x\r\nContent-Length: 262144\r\n\r\n" + body, 2000).rfind("HTTP/1.1 200", 0) == 0);
+    server.stop();
+}
+
+TEST_CASE("large answers that nobody reads stay below 64 MiB, the probes still answer")
+{
+    HttpServer server;
+    server.start(0, [](HttpRequest const& request) {
+        HttpResponse response;
+        response.body = request.path == "/big" ? std::string(8 * 1024 * 1024, 'x') : "ok";
+        return response;
+    });
+    std::vector<int> clients;
+    std::string const request = "GET /big HTTP/1.1\r\nHost: x\r\n\r\n";
+    for (int i = 0; i < 40; ++i) // 320 MiB, far more than the limit and the socket buffers
+    {
+        clients.push_back(connectTo(server.port()));
+        ::send(clients.back(), request.data(), request.size(), MSG_NOSIGNAL);
+    }
+    CHECK(exchange(server.port(), "GET /livez HTTP/1.1\r\nHost: x\r\n\r\n", 5000).rfind("HTTP/1.1 200", 0) == 0);
+    CHECK(exchange(server.port(), request, 5000).rfind("HTTP/1.1 503", 0) == 0);
+    for (int const fd : clients)
+    {
+        ::close(fd);
+    }
+    server.stop();
+}
+
+TEST_CASE("the origin of a write: the host of the page, or none")
+{
+    auto const allowed = [](std::string const& origin, std::string const& host, std::string const& forwarded = {}) {
+        HttpRequest request;
+        request.headers = {{"origin", origin}, {"host", host}, {"x-forwarded-host", forwarded}};
+        return originAllowed(request);
+    };
+    CHECK(originAllowed(HttpRequest{})); // not a browser
+    CHECK(allowed("http://scopes.test:8170", "scopes.test:8170"));
+    CHECK(allowed("http://Scopes.Test:8170", "scopes.test:8170"));
+    CHECK(allowed("https://scopes.test", "scopes.test"));
+    CHECK(allowed("https://scopes.test", "scopes.test:443"));
+    CHECK(allowed("http://scopes.test:80", "scopes.test"));
+    CHECK(allowed("http://[::1]:8170", "[::1]:8170"));
+    CHECK(allowed("https://scopes.test", "10.0.0.1:8170", "scopes.test, inner"));
+    CHECK_FALSE(allowed("http://other.test", "scopes.test"));
+    CHECK_FALSE(allowed("http://scopes.test:9000", "scopes.test:8170"));
+    CHECK_FALSE(allowed("http://scopes.test.other.test", "scopes.test"));
+    CHECK_FALSE(allowed("https://other.test", "10.0.0.1:8170", "scopes.test"));
+    for (std::string const bad : {"null", "scopes.test", "http://", "http://other.test, http://scopes.test", " "})
+    {
+        CAPTURE(bad);
+        CHECK_FALSE(allowed(bad, "scopes.test"));
+        CHECK_FALSE(allowed(bad, ""));
+    }
 }
