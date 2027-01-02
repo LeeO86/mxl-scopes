@@ -304,7 +304,7 @@ TEST_CASE("a page of another site changes nothing")
     CHECK(f.state->settings()->mode == "rgb-parade");
 }
 
-TEST_CASE("JSON with a number that no double holds is refused")
+TEST_CASE("JSON with a number out of range answers 400")
 {
     Fixture f;
     for (std::string const body : {"{\"a\":1e999}", "{\"a\":-1e999}", "{\"settings\":{\"a\":[1e999]}}"})

@@ -371,7 +371,7 @@ Progress (2026-10-23, `feat/m4`, for 1.1.0 with M3; 1.0.0 was released after M2,
 
 - Interlaced input (1080i50, the house format): MXL 218ddaa stores an interlaced grain as one field (height/2 lines) at twice the flow_def grain_rate. The reader takes rate and grain count from `mxlFlowInfo.config`, analyses height/2 lines per grain and both fields of a frame per update (twice the samples for the intensity), checks `grainSize` ≥ stride × lines before reading, and stamps grains at the field rate, so hold and NO SIGNAL work. `scope.sh` runs 1080i50 tff and bff writers.
 - The reader blocks on the grain after the last one fetched (valid or invalid) and jumps to the head only when behind: an invalid-grain or slice-committing writer no longer makes it spin (`scope.sh` measures the CPU with both).
-- HTTP: non-blocking sockets, one output queue per connection, nothing sent under the connection lock, a WebSocket client with more than 256 KiB queued is dropped (1 MiB before 2027), request heads above 64 KiB answer 431 (`test_http.cpp`: a client that stops reading, `/livez` still answers).
+- HTTP: non-blocking sockets, one output queue per connection, nothing sent under the connection lock, a WebSocket client with more than 256 KiB queued is dropped, request heads above 64 KiB answer 431 (`test_http.cpp`: a client that stops reading, `/livez` still answers).
 - NMOS: ready only after the listeners opened, so a taken NMOS port exits 75 (CI check).
 - Metrics: counters print as integers.
 - Torn check: each analysed grain is read again after the analyse step and must still be the same index.

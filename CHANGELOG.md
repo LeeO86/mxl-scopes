@@ -16,10 +16,10 @@ Added:
 
 Fixed:
 
-- JSON with a number that is too large is refused, in requests and in files.
-- A `flow_def.json` that is written again under the same flow id is used within 3 s. Before, the old raster stayed.
-- No scope picture with an input offset (`SCOPES_INPUT_OFFSET_GRAINS`) as long as the source's history, or with a source that keeps two grains.
-- A source with a history of one grain took a whole CPU.
+- JSON with a number out of range is refused, in requests (400) and in files.
+- A `flow_def.json` that is written again under the same flow id is used within 3 s.
+- The scope draws its picture also with an input offset (`SCOPES_INPUT_OFFSET_GRAINS`) as long as the source's history, and with a source that keeps two grains.
+- With a source that keeps one grain, the scope waits and takes little CPU.
 - `/livez` and `/readyz` answer also with more than 1000 idle connections on `NMOS_PORT` (the scope raises its limit of open files to the highest allowed), and while many clients load the snapshot: a new one is encoded at most every 500 ms per scale.
 
 ## 1.6.0 (2026-12-29)

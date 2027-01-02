@@ -68,7 +68,7 @@ inline picojson::value parse(std::string_view text, std::string& error)
     }
     catch (std::exception const& ex)
     {
-        // picojson throws for a number that no double holds.
+        // A number out of range: no valid JSON for us.
         root = picojson::value();
         error = ex.what();
     }
